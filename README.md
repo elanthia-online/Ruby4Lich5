@@ -6,6 +6,15 @@ Ruby version, the latest Lich, and a curated set of precompiled (binary) gems â€
 consumers get a fast, single-app install with no build tools required, while power users
 can still opt in to a full MSYS2/RIDK toolchain afterward.
 
+## For Lich5 players
+
+Ruby4Lich5 is the Windows installer for [Lich5](https://github.com/elanthia-online/lich-5).
+It sets up Ruby 4, GTK3, the native gems used by Lich, and Lich5 itself for DragonRealms and
+GemStone IV. The standard install does not require an existing Ruby installation or a compiler;
+the optional MSYS2/RIDK development tools are only needed for building or modifying gems.
+
+Download the latest installer from the [Releases page](https://github.com/elanthia-online/Ruby4Lich5/releases).
+
 ## Status
 
 Phase 1 (foundational decisions), Phase 2 (front-door design), and Phase 5 (hardening/
