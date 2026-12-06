@@ -8,9 +8,17 @@ module Ruby4Lich5
   #
   # lib/gemcheck.rb cannot be loaded on its own (it requires the rest of Lich),
   # so only the startup_groups definition is taken from the parsed source and
-  # run in an empty module. self_healing_supported? is the one method it calls;
-  # it is true on Windows, the only platform this gate recovers on. Any other
-  # call fails the derivation instead of being guessed.
+  # run in an empty module that defines self_healing_supported? as true (it is
+  # true on Windows, the only platform this gate recovers on).
+  #
+  # Limits: only a call to a name the module does not define fails the
+  # derivation. Anything that exists on the host still runs there, so a
+  # definition reading Gem.win_platform?, ENV or the file system would answer
+  # for the host. The derivation runs on the Windows promotion runners
+  # (prepare_promotion.rb in inspect, and recovery_smoke.rb re-derives from the
+  # candidate's sealed copy and compares), not on a developer machine. When
+  # re-pinning a gemcheck.rb whose startup_groups changed, read the new
+  # definition for such reads before trusting the derived sets.
   #
   # Each set's roots are then Lich::RuntimeGemContract.new(gemfile:, groups:)
   # roots, which is GemCheck.required_dependencies' self-healing branch in every

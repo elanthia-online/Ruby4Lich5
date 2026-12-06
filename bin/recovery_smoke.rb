@@ -98,14 +98,16 @@ begin
     require File.join(source_directory, 'lib/accepted_gem_policy.rb')
     roots = Lich::RuntimeGemContract.new(gemfile: File.binread(File.join(source_directory, 'Gemfile')), groups: startup_set.fetch('groups').map(&:to_sym)).roots
     result = Ruby4Lich5::StartupSetRecovery.run(recovery: recovery, policy: Lich::AcceptedGemPolicy.new(recovery: recovery), roots: roots,
-                                                pending: pending, pending_path: pending_path, lock: lock)
+                                                pending: pending, pending_path: pending_path, lock: lock,
+                                                supplied: target.fetch('contract').fetch('ruby_inventory').fetch('gems').keys)
     exit 0 if result == :restarting
     receipt = {
       'schema' => 1, 'consumer' => key, 'consumer_commit' => consumer.fetch('commit'), 'consumer_sha256' => consumer.fetch('sha256'),
       'candidate_sha256' => expected_digest, 'change_sha256' => context.fetch('change_sha256'),
       'source_sha' => context.fetch('source_sha'), 'assets' => context.fetch('assets'),
       'ruby_installer_version' => lock.ruby_installer_version, 'ruby_archive_digest' => context.fetch('ruby_archive_digest'),
-      'groups' => startup_set.fetch('groups'), 'roots' => result.fetch(:roots), 'members' => result.fetch(:members),
+      'groups' => startup_set.fetch('groups'), 'covered_roots' => result.fetch(:covered_roots),
+      'supplied_roots' => result.fetch(:supplied_roots), 'members' => result.fetch(:members),
       'native_restart' => true, 'success' => true, 'supported_startup_policy_sha256' => policy_digest
     }
     File.write(receipt_path, JSON.pretty_generate(receipt))

@@ -86,18 +86,28 @@ module Ruby4Lich5
 
     # A startup set recovers what that startup's accepted policy plans for its
     # roots, so its members are not known before the run. They must be a
-    # subset of the ranged selection, contain every root, and the run must
-    # have taken the restart every startup repair schedules.
+    # subset of the ranged selection. Each root is either covered by a unit
+    # and recovered (a member), or supplied by the candidate's RubyInstaller
+    # inventory, which the policy accepts without a unit. Both lists are
+    # checked, so a root that is neither cannot pass. The run must also have
+    # taken the restart every startup repair schedules.
     def self.verify_startup_set!(receipt, set, context)
       raise ArgumentError, 'startup set receipt covers different groups' unless receipt['groups'] == set.fetch('groups')
 
       members = receipt.fetch('members')
-      roots = receipt['roots']
-      unless members.is_a?(Array) && !members.empty? && members == members.uniq.sort && (members - context.fetch('ranged_members')).empty?
+      covered = receipt['covered_roots']
+      supplied = receipt['supplied_roots']
+      inventory = context['ruby_inventory_gems']
+      sorted = ->(list) { list.is_a?(Array) && list.all?(String) && list == list.uniq.sort }
+      unless sorted.call(members) && !members.empty? && (members - context.fetch('ranged_members')).empty?
         raise ArgumentError, 'startup set receipt members are outside the ranged selection'
       end
-      unless roots.is_a?(Array) && !roots.empty? && roots == roots.uniq.sort && (roots - members).empty?
-        raise ArgumentError, 'startup set receipt roots are not all recovered members'
+      unless sorted.call(covered) && !covered.empty? && (covered - members).empty?
+        raise ArgumentError, 'startup set receipt covered roots are not all recovered members'
+      end
+      raise ArgumentError, 'recovery context lacks the RubyInstaller inventory' unless sorted.call(inventory) && !inventory.empty?
+      unless sorted.call(supplied) && (supplied & covered).empty? && (supplied - inventory).empty?
+        raise ArgumentError, 'startup set receipt supplied roots are not all in the RubyInstaller inventory'
       end
       raise ArgumentError, 'startup set receipt lacks its startup restart' unless receipt['native_restart'] == true
     end

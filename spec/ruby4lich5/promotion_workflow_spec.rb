@@ -159,7 +159,8 @@ RSpec.describe 'Promotion workflow enforcement' do
     it 'writes a genesis plan and gate context with live_sha256 absent and no rollback' do
       cli = File.join(root, 'bin/prepare_promotion.rb')
       tag = 'R4L5-gem-bundle-x64-mingw-ucrt-candidate-123-1'
-      contract = { 'promotable' => true, 'overrides' => {}, 'lich_version' => '5.25.0', 'recovery_consumer' => { 'commit' => 'f' * 40 } }
+      contract = { 'promotable' => true, 'overrides' => {}, 'lich_version' => '5.25.0', 'recovery_consumer' => { 'commit' => 'f' * 40 },
+                   'ruby_inventory' => { 'gems' => { 'openssl' => { 'version' => '4.0.0' }, 'json' => { 'version' => '2.18.0' } } } }
       Dir.mktmpdir do |directory|
         manifest = JSON.parse(File.read(File.join(root, 'spec/fixtures/promotion/live-manifest.json')))
         manifest.fetch('targets').first['contract'] = contract
@@ -198,7 +199,8 @@ RSpec.describe 'Promotion workflow enforcement' do
         expect(plan).not_to have_key('rollback_sha256')
         context = JSON.parse(File.read(File.join(directory, 'gate-context.json')))
         expect(context).to include('genesis' => true, 'live_sha256' => 'absent', 'change_sha256' => plan.fetch('change_sha256'),
-                                   'supported_startup_policy' => { 'clients' => ['ranged-core'], 'published_releases' => { 'captured' => true } })
+                                   'supported_startup_policy' => { 'clients' => ['ranged-core'], 'published_releases' => { 'captured' => true } },
+                                   'ranged_startup_sets' => Ruby4Lich5::RecoveryConsumers.startup_sets, 'ruby_inventory_gems' => %w[json openssl])
         expect(Dir.exist?(File.join(directory, 'rollback'))).to be(false)
         expect(Dir.exist?(File.join(directory, 'live'))).to be(false)
       end

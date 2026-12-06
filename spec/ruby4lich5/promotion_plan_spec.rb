@@ -363,7 +363,8 @@ RSpec.describe Ruby4Lich5::PromotionPlan do
     # ranged-default-gtk), built from a ranged receipt.
     def startup_receipts(modern)
       Ruby4Lich5::RecoveryConsumers.startup_sets.map do |set|
-        modern.merge('consumer' => set.fetch('id'), 'groups' => set.fetch('groups'), 'roots' => %w[sqlite3], 'members' => %w[gtk3 sqlite3], 'native_restart' => true)
+        modern.merge('consumer' => set.fetch('id'), 'groups' => set.fetch('groups'), 'covered_roots' => %w[sqlite3], 'supplied_roots' => %w[json openssl],
+                     'members' => %w[gtk3 sqlite3], 'native_restart' => true)
       end
     end
 
@@ -376,6 +377,7 @@ RSpec.describe Ruby4Lich5::PromotionPlan do
       context['ranged_consumer'] = { 'commit' => 'f' * 40, 'sha256' => 'a' * 64, 'policy_sha256' => 'b' * 64 }
       context['ranged_members'] = %w[gtk3 sqlite3 added-dependency]
       context['ranged_startup_sets'] = Ruby4Lich5::RecoveryConsumers.startup_sets
+      context['ruby_inventory_gems'] = %w[json openssl zlib]
       context['supported_startup_policy'] = { 'clients' => %w[current oldest ranged] }
       modern = receipts.first.merge('consumer' => 'ranged', 'consumer_commit' => 'f' * 40, 'consumer_sha256' => 'a' * 64,
                                     'members' => context.fetch('ranged_members'),
@@ -391,6 +393,7 @@ RSpec.describe Ruby4Lich5::PromotionPlan do
       context['ranged_consumer'] = { 'commit' => 'f' * 40, 'sha256' => 'a' * 64 }
       context['ranged_members'] = %w[gtk3 sqlite3]
       context['ranged_startup_sets'] = Ruby4Lich5::RecoveryConsumers.startup_sets
+      context['ruby_inventory_gems'] = %w[json openssl zlib]
       context['supported_startup_policy'] = { 'clients' => %w[current oldest ranged] }
       modern = receipts.first.merge('consumer' => 'ranged', 'consumer_commit' => 'f' * 40, 'consumer_sha256' => 'a' * 64,
                                     'supported_startup_policy_sha256' => Digest::SHA256.hexdigest(JSON.generate(context.fetch('supported_startup_policy'))))
@@ -400,12 +403,20 @@ RSpec.describe Ruby4Lich5::PromotionPlan do
       expect(verify.call(startup_receipts(modern))).to be(true)
       {
         'groups' => [%w[default gtk], /different groups/], 'members' => [%w[gtk3 sqlite3 unplanned], /outside the ranged selection/],
-        'roots' => [%w[curses], /roots are not all recovered members/], 'native_restart' => [false, /lacks .*restart/]
+        'covered_roots' => [%w[curses], /covered roots are not all recovered members/],
+        'supplied_roots' => [%w[json orphan], /supplied roots are not all in the RubyInstaller inventory/],
+        'native_restart' => [false, /lacks .*restart/]
       }.each do |field, (value, message)|
         startup = startup_receipts(modern)
         startup.first[field] = value
         expect { verify.call(startup) }.to raise_error(ArgumentError, message), field
       end
+      startup = startup_receipts(modern)
+      startup.first['supplied_roots'] = %w[openssl sqlite3]
+      expect { verify.call(startup) }.to raise_error(ArgumentError, /supplied roots/)
+      inventory = context.delete('ruby_inventory_gems')
+      expect { verify.call(startup_receipts(modern)) }.to raise_error(ArgumentError, /lacks the RubyInstaller inventory/)
+      context['ruby_inventory_gems'] = inventory
       # An edited context can neither drop nor rename a derived set.
       context['ranged_startup_sets'] = context['ranged_startup_sets'].first(1)
       expect { verify.call(startup_receipts(modern).first(1)) }.to raise_error(ArgumentError, /derived startup sets/)
@@ -415,6 +426,7 @@ RSpec.describe Ruby4Lich5::PromotionPlan do
       context['ranged_consumer'] = { 'commit' => 'f' * 40, 'sha256' => 'a' * 64, 'policy_sha256' => 'b' * 64 }
       context['ranged_members'] = %w[gtk3 sqlite3]
       context['ranged_startup_sets'] = Ruby4Lich5::RecoveryConsumers.startup_sets
+      context['ruby_inventory_gems'] = %w[json openssl zlib]
       context['supported_startup_policy'] = { 'clients' => %w[oldest current ranged] }
       modern = receipts.first.merge('consumer' => 'ranged', 'consumer_commit' => 'f' * 40, 'consumer_sha256' => 'a' * 64)
       expect { Ruby4Lich5::RecoveryReceipts.verify!(context, receipts + [modern] + startup_receipts(modern)) }.to raise_error(ArgumentError, /startup policy receipt/)
@@ -426,6 +438,7 @@ RSpec.describe Ruby4Lich5::PromotionPlan do
       context['ranged_consumer'] = { 'commit' => 'f' * 40, 'sha256' => 'a' * 64 }
       context['ranged_members'] = context.fetch('expected_members')
       context['ranged_startup_sets'] = Ruby4Lich5::RecoveryConsumers.startup_sets
+      context['ruby_inventory_gems'] = %w[json openssl zlib]
       modern = receipts.first.merge('consumer' => 'ranged', 'consumer_commit' => 'f' * 40, 'consumer_sha256' => 'a' * 64)
       expect { Ruby4Lich5::RecoveryReceipts.verify!(context, receipts + [modern] + startup_receipts(modern)) }.to raise_error(ArgumentError, /requires.*matrix/)
     end
@@ -434,6 +447,7 @@ RSpec.describe Ruby4Lich5::PromotionPlan do
       context['ranged_consumer'] = { 'commit' => 'f' * 40, 'sha256' => 'a' * 64 }
       context['ranged_members'] = context.fetch('expected_members')
       context['ranged_startup_sets'] = Ruby4Lich5::RecoveryConsumers.startup_sets
+      context['ruby_inventory_gems'] = %w[json openssl zlib]
       context['supported_startup_policy'] = { 'clients' => %w[current oldest ranged] }
       modern = receipts.first.merge('consumer' => 'ranged', 'consumer_commit' => 'f' * 40, 'consumer_sha256' => 'a' * 64,
                                     'supported_startup_policy_sha256' => Digest::SHA256.hexdigest(JSON.generate(context.fetch('supported_startup_policy'))))
@@ -485,6 +499,7 @@ RSpec.describe Ruby4Lich5::PromotionPlan do
         context['ranged_consumer'] = { 'commit' => 'f' * 40, 'sha256' => 'a' * 64 }
         context['ranged_members'] = context.fetch('expected_members')
         context['ranged_startup_sets'] = Ruby4Lich5::RecoveryConsumers.startup_sets
+        context['ruby_inventory_gems'] = %w[json openssl zlib]
         context['supported_startup_policy'] = { 'clients' => %w[ranged-core ranged-gtk], 'platform_scope' => scope }
       end
 

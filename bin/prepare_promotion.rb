@@ -62,6 +62,9 @@ begin
     # GemCheck's startup group sets, each recovered on its own clean runtime
     # as the ranged-<groups> consumer (bin/recovery_smoke.rb).
     'ranged_startup_sets' => Ruby4Lich5::RecoveryConsumers.startup_sets,
+    # A startup set's roots RubyInstaller supplies are never recovered members;
+    # check_recovery_receipts.rb checks them against this inventory.
+    'ruby_inventory_gems' => targets.first.fetch('contract').fetch('ruby_inventory').fetch('gems').keys.sort,
     'ranged_members' => Lich::RecoveryUnitPolicy.select(targets.first, lock.contract.fetch('lich_version')).flat_map { |unit| unit.fetch('members') }.uniq.sort,
     'expected_members' => units.reject { |unit| unit.key?('lich_versions') }.flat_map { |unit| unit.fetch('members') }.uniq.sort,
     'ruby_archive_digest' => JSON.parse(File.read(File.join(directory, 'bundle/gem-build-metadata.json'), encoding: 'bom|utf-8')).fetch('ruby_archive_digest')

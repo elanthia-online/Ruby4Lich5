@@ -21,10 +21,14 @@ module Ruby4Lich5
     #   first run
     # @param pending_path [String] where the restart state is kept
     # @param lock [ResolutionLock] the tested lock, for the runtime smoke
+    # @param supplied [Array<String>] the gems the candidate's RubyInstaller
+    #   inventory supplies (its contract's ruby_inventory)
     # @return [Symbol, Hash] :restarting after scheduling the repair (the caller
-    #   exits so the helper can replace gems), else the recovered roots and
-    #   planned members
-    def self.run(recovery:, policy:, roots:, pending:, pending_path:, lock:, smoke: RuntimeSmoke)
+    #   exits so the helper can replace gems), else the planned members and the
+    #   set's roots split into those a unit covers and those RubyInstaller
+    #   supplies. AcceptedGemPolicy accepts a supplied root without a unit, so
+    #   it is never a member; a root that is neither fails here.
+    def self.run(recovery:, policy:, roots:, pending:, pending_path:, lock:, supplied:, smoke: RuntimeSmoke)
       dependencies = roots.map { |name, requirements| Gem::Dependency.new(name, *requirements) }
       check = policy.check(dependencies)
       if pending.fetch('native_restarts').zero?
@@ -42,8 +46,14 @@ module Ruby4Lich5
       raise "startup repair left #{check.needed.join(', ')} pending after its restart" unless check.needed.empty?
 
       policy.activate!(check)
+      members = check.plan.units.flat_map { |unit| unit.fetch('members') }.uniq.sort
+      covered = roots.keys & members
+      uncovered = roots.keys - members
+      orphaned = uncovered - supplied
+      raise "startup roots #{orphaned.join(', ')} are neither recovered nor supplied by RubyInstaller" unless orphaned.empty?
+
       smoke.run!(lock, versions: check.specs.to_h { |spec| [spec.name, spec.version.to_s] }, only: roots.keys)
-      { roots: roots.keys.sort, members: check.plan.units.flat_map { |unit| unit.fetch('members') }.uniq.sort }
+      { covered_roots: covered.sort, supplied_roots: uncovered.sort, members: members }
     end
   end
 end
