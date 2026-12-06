@@ -10,6 +10,10 @@ on:
       installer-version:
         description: New installer identity NNN.NNN.NNN; never reuse a published version.
         required: true
+      accepted-candidate-tag:
+        description: Optional. The live x64 candidate tag, to reuse its unchanged packages; blank performs a full build.
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -26,7 +30,7 @@ jobs:
     name: Reject occupied installer versions before candidate work
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    # Draft listings require write visibility; the dispatch PAT stays Contents read.
+    # Draft listings require write visibility.
     permissions:
       contents: write
     steps:
@@ -48,6 +52,10 @@ jobs:
     needs: preflight_version
     runs-on: ubuntu-latest
     timeout-minutes: 360
+    # This run's own token dispatches the children; no stored credential.
+    permissions:
+      contents: read
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -55,10 +63,9 @@ jobs:
       - uses: ./.github/actions/require-admin-dispatch
         with:
           default-branch-only: 'true'
-      - name: Build and inspect with the administrator dispatch credential
+      - name: Build and inspect with this run's dispatch token
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
-          github-token: ${{ secrets.RELEASE_DISPATCH_TOKEN }}
           script: |
             const {InstallerRelease} = require('./.github/scripts/installer-release.cjs');
             await new InstallerRelease({github, context, core}).prepare(context.payload.inputs);
@@ -75,6 +82,9 @@ jobs:
     environment: r4l5-recovery-promotion
     runs-on: ubuntu-latest
     timeout-minutes: 360
+    permissions:
+      contents: read
+      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -89,7 +99,6 @@ jobs:
       - name: Use approved inspection and assemble installer draft
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
-          github-token: ${{ secrets.RELEASE_DISPATCH_TOKEN }}
           script: |
             const fs = require('node:fs');
             const {InstallerRelease} = require('./.github/scripts/installer-release.cjs');

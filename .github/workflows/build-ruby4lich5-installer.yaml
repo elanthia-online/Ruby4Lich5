@@ -21,7 +21,7 @@ on:
   workflow_dispatch:
     inputs:
       release-request:
-        description: "Optional release coordinator correlation ID; does not grant approval."
+        description: "Set only by the release coordinator. A manual dispatch may leave it blank; it grants nothing to a person."
         required: false
         default: ""
       gem-source:
@@ -58,8 +58,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # Draft discovery needs write visibility; this job only reads release state.
+    # actions: read lets require-admin-dispatch verify a coordinator dispatch.
     permissions:
       contents: write
+      actions: read
     # The validated config/platforms.json row for build_installer.
     outputs:
       platform: ${{ steps.platform.outputs.platform }}

@@ -1,6 +1,6 @@
 # Release check: older RubyInstaller load (manual release runbook)
 #
-# Used by docs/RELEASING.md, "Manual release": run after
+# Used by docs/RELEASING.md, "Manual release" and "Cutting a release": run after
 # promote-gem-candidate.yml mode=inspect and before mode=promote, whenever the
 # candidate changes a native package (a platform gem, *-x64-mingw-ucrt.gem) or
 # the Ruby floors change (the runbook says how to tell). It answers one

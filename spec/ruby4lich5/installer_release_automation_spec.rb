@@ -57,7 +57,7 @@ RSpec.describe 'Installer release automation' do
     end
   end
 
-  it 'requires draft-visible default-token preflight before the dispatch-token factory job' do
+  it 'requires draft-visible default-token preflight before the factory job, which dispatches with its own run token' do
     jobs = workflow.fetch('jobs')
     preflight = jobs.fetch('preflight_version')
     expect(preflight.fetch('permissions')).to eq('contents' => 'write')
@@ -68,10 +68,42 @@ RSpec.describe 'Installer release automation' do
     preparation = jobs.fetch('prepare')
     expect(preparation.fetch('needs')).to eq('preflight_version')
     expect(preparation).not_to have_key('if')
-    expect(preparation).not_to have_key('permissions')
-    dispatch = preparation.fetch('steps').find { |step| step.fetch('name', '') == 'Build and inspect with the administrator dispatch credential' }
-    expect(dispatch.dig('with', 'github-token')).to eq('${{ secrets.RELEASE_DISPATCH_TOKEN }}')
+    dispatch = preparation.fetch('steps').find { |step| step.fetch('name', '') == "Build and inspect with this run's dispatch token" }
+    expect(dispatch.fetch('with')).not_to have_key('github-token')
     expect(dispatch.dig('with', 'script')).to include('.prepare(context.payload.inputs)')
+  end
+
+  it 'stores no dispatch credential: only the two dispatching jobs get actions: write, on their own run token' do
+    jobs = workflow.fetch('jobs')
+    writers = jobs.select { |_id, job| job.dig('permissions', 'actions') == 'write' }.keys
+    expect(writers).to eq(%w[prepare promote_and_build])
+    writers.each { |id| expect(jobs.dig(id, 'permissions')).to eq('contents' => 'read', 'actions' => 'write') }
+    Dir.glob(File.join(root, '.github/**/*.{yml,yaml,cjs,ps1,rb}')).each do |path|
+      text = File.read(path)
+      expect(text).not_to include('RELEASE_DISPATCH_TOKEN'), path
+      expect(text).not_to match(/github-token:\s*\$\{\{\s*secrets\./), path
+    end
+    jobs.each_value do |job|
+      job.fetch('steps').each { |step| expect(step.fetch('with', {})).not_to have_key('github-token') }
+    end
+  end
+
+  it 'routes every child job through the shared dispatch check, with the read access a coordinator dispatch needs' do
+    action = YAML.load_file(File.join(root, '.github/actions/require-admin-dispatch/action.yml'))
+    script = action.dig('runs', 'steps', 0, 'with', 'script')
+    expect(script).to include('.authorizeDispatch(', 'GITHUB_WORKFLOW_REF', 'GITHUB_TRIGGERING_ACTOR')
+    expect(action.dig('runs', 'steps', 0, 'with')).not_to have_key('github-token')
+    %w[ruby4-bundled-gems-suite.yml promote-gem-candidate.yml build-ruby4lich5-installer.yaml].each do |name|
+      child = YAML.load_file(File.join(root, '.github/workflows', name))
+      guarded = child.fetch('jobs').select do |_id, job|
+        job.fetch('steps', []).any? { |step| step['uses'] == './.github/actions/require-admin-dispatch' }
+      end
+      expect(guarded).not_to be_empty
+      guarded.each do |id, job|
+        permissions = job.fetch('permissions', child.fetch('permissions'))
+        expect(permissions.fetch('actions')).to eq('read'), "#{name}:#{id}"
+      end
+    end
   end
 
   it 'assembles a draft only after successful installer output, outside the native execution job' do

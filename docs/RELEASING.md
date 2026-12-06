@@ -3,12 +3,19 @@
 Operator runbook for Ruby4Lich5 installer releases. Only repository administrators can run
 these workflows.
 
-**Today, releases are cut by hand.** The `Release Ruby4Lich5 installer` coordinator
-(`release-installer.yml`, sections 1 to 4 below) cannot run yet: its token-free dispatch
-design is pending in issue #53. Until it can, an administrator dispatches the child workflows
-one at a time, as described in
-[Manual release (until the coordinator runs, #53)](#manual-release-until-the-coordinator-runs-53).
-Every installer release so far was cut this way. The model runs are R4L5-v040.004.007 and
+There are two ways to cut a release:
+
+- **The coordinator**, `Release Ruby4Lich5 installer` (`release-installer.yml`), sections 1
+  to 4 below. One administrator dispatch builds the x64 candidate, inspects it, waits for an
+  approval to promote, promotes, builds the installer draft, waits for an approval to
+  publish, and publishes. It dispatches each child workflow with its own run's built-in token,
+  so no personal token or repository secret is stored anywhere.
+- **By hand**, one child workflow at a time, as described in
+  [Manual release](#manual-release). This is the fallback, and the path for anything the
+  coordinator does not do: an aarch64 promotion, an installer-only release, and recovery
+  after a coordinator run fails partway.
+
+Every installer release so far was cut by hand. The model runs are R4L5-v040.004.007 and
 R4L5-v040.005.008, recorded in issue #62, and R4L5-v040.006.009, recorded in issue #101. That
 last one moved to a new RubyInstaller and Ruby-GNOME, shipped a lich-5 lockfile refresh, and
 promoted both platforms' manifests in one release (see [Both platforms](#both-platforms)).
@@ -24,7 +31,7 @@ Related documents:
 - [`RUBY-FLOORS.md`](RUBY-FLOORS.md): the RubyInstaller gem floors, and the baseline
   RubyInstaller the older-Ruby check installs.
 
-## Manual release (until the coordinator runs, #53)
+## Manual release
 
 The sequence is: build a candidate, inspect it, check it on an older RubyInstaller, promote
 it, propose a version, build the installer draft, accept the installer, publish it, then sync
@@ -42,7 +49,9 @@ R=elanthia-online/Ruby4Lich5
 
 Every `gh workflow run` uses `--ref main`. Every workflow dispatched here refuses other
 events, and non-administrator dispatch and rerun actors, through
-`.github/actions/require-admin-dispatch`. The two release checks, both promote-workflow jobs
+`.github/actions/require-admin-dispatch`. That guard also accepts the coordinator's own
+dispatches ([Coordinator dispatches](#coordinator-dispatches)); leave `release-request` blank
+on a manual dispatch. The two release checks, both promote-workflow jobs
 that use that guard (`inspect` and `promote`) and the installer's `draft_release` job also
 refuse any branch but the default branch. The factory and the installer build do not: a
 factory run from another branch still publishes a candidate, and an installer build from one
@@ -823,20 +832,195 @@ apply, and no lich-5 CI window opens.
 
 ## 1. One-time setup
 
-This section covers the `Release Ruby4Lich5 installer` coordinator. The one-time setup is
-being changed, so there is nothing to review here yet. The setup steps will be filed with the
-change that introduces them.
+The coordinator needs no personal access token and no repository or environment secret. Each
+job that starts a child workflow asks for `actions: write` on its own run's built-in token,
+and that token expires with the job.
+
+It needs two environments, which exist since 2026-11-16:
+
+| Environment | Bound to | Approval means |
+|---|---|---|
+| `r4l5-recovery-promotion` | `promote_and_build` | promote the inspected candidate and build the installer draft |
+| `r4l5-installer-latest` | `approve_latest` | acceptance passed; publish the draft as Latest |
+
+Each must have exactly one required-reviewers rule whose reviewers are all named repository
+administrators, as users. A team is refused, even a visible one. The coordinator checks both
+environments before it builds anything (`InstallerRelease#environment`), and the aarch64
+genesis promotion checks `r4l5-recovery-promotion` the same way, so changing either
+reviewer list affects both. Restrict deployment branches to `main`. To check them:
+
+```sh
+for e in r4l5-recovery-promotion r4l5-installer-latest; do
+  gh api repos/$R/environments/$e \
+    --jq '{name, rules: [.protection_rules[] | {type, reviewers: [.reviewers[]? | {type, login: .reviewer.login}]}],
+           branches: .deployment_branch_policy}'
+done
+gh secret list --repo $R
+```
+
+Expect one `required_reviewers` rule per environment, every reviewer of type `User`, and no
+secrets. Nothing else is set up: a repository whose default workflow token is read-only still
+works, because the two dispatching jobs ask for `actions: write` explicitly.
+
+### Coordinator dispatches
+
+GitHub records a run that the built-in token starts as `github-actions[bot]`, not as the
+administrator who started the coordinator. So the child workflows' first step,
+`.github/actions/require-admin-dispatch`, accepts two kinds of dispatch, both through
+`InstallerRelease#authorizeDispatch` in `.github/scripts/installer-release.cjs`:
+
+- **A manual dispatch**, exactly as before: a `workflow_dispatch` whose actor and rerun actor
+  are both repository administrators. `release-request` is then only a label.
+- **A coordinator dispatch**: actor and rerun actor are both `github-actions[bot]`, and
+  `release-request` is `r4l5-release-<run id>-1-<phase>`, naming the coordinator run. The
+  child reads that run and requires:
+  - this repository's `.github/workflows/release-installer.yml`, dispatched
+    (`workflow_dispatch`) from the default branch;
+  - started and, if re-run, re-run by repository administrators;
+  - its first attempt, still `in_progress`, at the child's exact commit;
+  - the phase the coordinator sends to this workflow: `factory` to the gem factory,
+    `inspect` or `promote` (matching `mode`) to the promotion workflow, `installer` to the
+    installer build;
+  - the child on the default branch, on its own first attempt, with `platform` x64 and
+    `genesis` off;
+  - for `promote`, a recorded `r4l5-recovery-promotion` approval on the coordinator run,
+    checked by the same `InstallerRelease#approval` that the coordinator and genesis use;
+  - for `promote` and `installer`, inputs equal to the coordinator's own `release-request`
+    artifact: the candidate tag and its three hashes, or the candidate tag and installer
+    version.
+
+  A mix, such as an administrator re-running a child the coordinator started, is refused.
+  Start a fresh coordinator run instead.
+
+**Known limit.** GitHub does not tell a run which run dispatched it. Any workflow in this
+repository whose token has `actions: write`, on any branch, could dispatch a child from
+`main` that names a coordinator run while that run is in progress. The child still runs
+`main`'s reviewed code. What it can reach:
+
+- while the coordinator builds or inspects: an extra factory build, which publishes an extra
+  candidate prerelease, or an extra read-only inspection;
+- after the recovery approval: a second promotion or installer build with exactly the inputs
+  the administrators approved. A repeated promotion of the now-live candidate refuses, because
+  its `live-sha256` no longer matches, and a second build of the same installer version is
+  refused by draft ownership.
+
+It cannot promote a candidate, or build an installer version, that the coordinator's
+administrators did not approve. Only someone who can push a branch to this repository can run
+such a workflow; a pull request from a fork gets a read-only token.
 
 ## 2. Cutting a release
 
-Pending finalization after section 1 is introduced, as committed in issue #53. Until then,
-see [Manual release](#manual-release-until-the-coordinator-runs-53).
+The coordinator releases x64 only. For a release that also promotes aarch64, see
+[Both platforms with the coordinator](#both-platforms-with-the-coordinator). For an
+installer-only release, use the [manual path](#installer-only-release): the coordinator
+always builds and promotes a new candidate.
+
+Before you start, take the lich-5 commit (`LICH5`) and, for reuse, the live candidate
+(`ACCEPTED`) from [Before you start](#before-you-start), and choose the version as in
+[section 4](#4-choosing-the-installer-version). Then:
+
+```sh
+gh workflow run release-installer.yml --repo $R --ref main \
+  -f lich5-commit=$LICH5 -f installer-version=$VERSION -f accepted-candidate-tag=$ACCEPTED
+```
+
+Omit `accepted-candidate-tag` for a full build (manual step 1 says when one is required).
+Don't push to `main` until the coordinator has dispatched its last child: each dispatch
+refuses a moved `main` ("Default branch moved; start a fresh release request"), and every
+child must run the coordinator's commit.
+
+The run has five jobs. Each child it starts is titled `r4l5-release-<run id>-1-<phase>`, and
+the run summary links each one.
+
+1. **`preflight_version`** refuses a version that is already a tag, a draft or a release.
+2. **`prepare`** checks both environments, dispatches the factory (manual step 1) and waits
+   for it, then dispatches inspect (manual step 2) and waits for it. Its summary shows the
+   inspected `promotion-plan.json`, and it uploads `release-request.json`.
+3. **`promote_and_build`** waits for `r4l5-recovery-promotion`. Before you approve:
+   - review the plan in `prepare`'s summary, as in manual step 2 (**Record** and **Pass**),
+     including the `native` query on the inspect run's `gem-promotion-preparation` artifact;
+   - run the older-RubyInstaller check (manual step 3) on the candidate when step 3 says so,
+     and wait for it to pass.
+
+   On approval it dispatches promote (manual step 4) with the inspected hashes, then the
+   installer build (manual step 6), and uploads the draft's
+   `installer-release-receipt.json`.
+4. **`approve_latest`** waits for `r4l5-installer-latest`. Before you approve, run
+   installer acceptance (manual step 7) on the installer build run the summary links, and
+   wait for it to pass. Re-run the version proposal (manual step 5) now too; see
+   [section 4](#4-choosing-the-installer-version).
+5. **`publish_latest`** publishes the draft by its release id and reads it back as Latest
+   (manual step 8). It holds the `gem-manifest-promotion-x64-mingw-ucrt` concurrency group,
+   so unlike a manual publish it cannot race a promote or another draft.
+
+Then, as for a manual release: sync the checked-in manifest (step 9), clear lich-5 CI
+(step 10) and work through [After the release](#after-the-release). Record the coordinator
+run id and each child run id.
+
+### Both platforms with the coordinator
+
+The coordinator does not touch aarch64. Run aarch64's steps 1, 2 and 4 by hand, as in
+[Both platforms](#both-platforms), around the coordinator:
+
+- Dispatch the aarch64 factory and inspect alongside the coordinator's `prepare` job.
+- Approve `r4l5-recovery-promotion` only after the aarch64 inspect has passed, so a failing
+  aarch64 build does not leave x64 promoted alone.
+- Promote aarch64 by hand once the coordinator's promote child has finished. Check the
+  "Manual writes take no lock" query first; the coordinator's installer build may then be
+  running, which is fine for an aarch64 promote, since it is in the x64 group.
 
 ## 3. If a run fails
 
-Pending finalization after section 1 is introduced, as committed in issue #53.
+Never re-run the coordinator or any job in it. Every job refuses a second attempt ("Start a
+fresh release request instead of rerunning ..."), and so does every child the coordinator
+started. Find out what changed, then continue by hand or start a fresh coordinator run.
+
+- **`preflight_version`**: the version is taken. Choose another (section 4) and start again.
+- **`prepare`**, or an approval rejected at `promote_and_build`: nothing in production
+  changed. The factory may have published a candidate prerelease; keep it if it's named
+  anywhere (see Rules), otherwise it can be deleted. Fix the cause and start a fresh run.
+- **The promote child failed**: follow manual step 4 "On failure" to find out what is live
+  and whether to restore the rollback. Then start again from a fresh coordinator run, or by
+  hand from inspect.
+- **The installer child failed, or acceptance failed and you rejected
+  `r4l5-installer-latest`**: the candidate is already promoted. Don't start a fresh
+  coordinator run, which would build and promote another candidate. Continue by hand from
+  manual step 6 with the same candidate. If a draft exists, it belongs to the coordinator's
+  installer child; delete it by id first (manual step 6, "On failure").
+- **A child timed out** ("... timed out: <url>; inspect before starting another request"):
+  the coordinator stops polling after 180 minutes, but the child may still be running. Open
+  the child run and wait for it to finish before deciding which case above applies.
+- **`publish_latest` failed**: read `publication-status.json` in the
+  `published-installer-receipt` artifact. `not-published` means the draft is unchanged; you
+  can publish it by hand (manual step 8). `publication-uncertain` or
+  `published-unverified` means the write may have happened: check the release by id and
+  Latest, as in manual step 8, before doing anything else. The write is never retried.
+- **"... must be a repository administrator", "... requires configured administrator
+  reviewers"**: an environment's reviewer rule or a reviewer's role changed. Fix the setup
+  (section 1) and start a fresh run.
+- **A child refuses its dispatch** ("Release request ..."): the child could not verify the
+  coordinator run. Most often `main` moved, or the coordinator run was re-run or cancelled.
+  Start a fresh coordinator run.
 
 ## 4. Choosing the installer version
 
-Pending finalization after section 1 is introduced, as committed in issue #53. Until then,
-see [step 5 of the manual release](#5-propose-the-installer-version-after-promote).
+The coordinator takes the version when it starts, before it promotes. So the version
+proposal (manual step 5) can't run first: before the promote, it compares against the old
+live manifest. Apply its rules by hand instead, from the same baseline, the highest-numbered
+published installer:
+
+- **Ruby:** `ruby_abi` from `config/target-ruby.json`, without the dot and padded to three
+  digits (`040`).
+- **Gems:** add 1. A coordinator run always promotes a new candidate, so the live manifest
+  will differ from the baseline's `recovery_manifest_sha256`.
+- **CI:** add 1 if the baseline's `ruby_installer_version` differs from
+  `config/target-ruby.json`, or if an installer input changed between the baseline's
+  `installer_source_sha` and the `main` commit you will dispatch (manual step 5 lists the
+  inputs and the compare command).
+
+Each counter starts from the baseline's tag, not Latest's. Never reuse a published version.
+
+Then confirm it while `approve_latest` waits: re-run the proposer as in manual step 5, now
+that the promote is live. If it proposes another version, reject `r4l5-installer-latest`,
+delete the draft by id, and build, accept and publish the proposed version by hand (manual
+steps 6 to 8).

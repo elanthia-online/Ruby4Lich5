@@ -1,5 +1,10 @@
-name: Require an administrator's own manual action
-description: Refuse external triggers and non-administrator dispatch or rerun actors.
+name: Require an administrator's own manual action, or the release coordinator
+description: >-
+  Refuse external triggers and non-administrator dispatch or rerun actors.
+  A dispatch by the built-in token's bot is accepted only when its
+  release-request input names the in-progress release coordinator run that
+  started it (InstallerRelease#coordinatorDispatch). Needs a checkout and, for
+  coordinator dispatches, actions: read.
 inputs:
   default-branch-only:
     description: Require the repository's default branch for production operations.
@@ -12,13 +17,10 @@ runs:
         DEFAULT_BRANCH_ONLY: ${{ inputs.default-branch-only }}
       with:
         script: |
-          if (context.eventName !== 'workflow_dispatch') throw new Error('Only an administrator manual dispatch is accepted.');
-          if (process.env.DEFAULT_BRANCH_ONLY === 'true') {
-            const branch = context.payload.repository.default_branch;
-            if (!branch || context.ref !== `refs/heads/${branch}`) throw new Error('Production operations require the default branch.');
-          }
-          const actors = new Set([context.actor, process.env.GITHUB_TRIGGERING_ACTOR || context.actor]);
-          for (const username of actors) {
-            const result = await github.rest.repos.getCollaboratorPermissionLevel({...context.repo, username});
-            if (result.data.permission !== 'admin') throw new Error('Both dispatch and rerun actors must be repository administrators.');
-          }
+          const {InstallerRelease} = require('./.github/scripts/installer-release.cjs');
+          const result = await new InstallerRelease({github, context, core}).authorizeDispatch({
+            defaultBranchOnly: process.env.DEFAULT_BRANCH_ONLY === 'true',
+            workflowRef: process.env.GITHUB_WORKFLOW_REF,
+            triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR
+          });
+          if (result.kind === 'coordinator') core.notice(`Accepted ${result.phase} dispatch from release coordinator run ${result.runId}.`);

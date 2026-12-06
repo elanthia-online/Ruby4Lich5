@@ -1,6 +1,6 @@
 # Release check: installer acceptance (manual release runbook)
 #
-# Used by docs/RELEASING.md, "Manual release": run after
+# Used by docs/RELEASING.md, "Manual release" and "Cutting a release": run after
 # build-ruby4lich5-installer.yaml has assembled a draft and before the draft is
 # published as Latest. It installs the draft's exact installer the way a user
 # does and starts Lich on what it installed.
