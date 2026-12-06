@@ -359,6 +359,14 @@ RSpec.describe Ruby4Lich5::PromotionPlan do
       end
     end
 
+    # The ranged consumer's startup-set receipts (ranged-default,
+    # ranged-default-gtk), built from a ranged receipt.
+    def startup_receipts(modern)
+      Ruby4Lich5::RecoveryConsumers.startup_sets.map do |set|
+        modern.merge('consumer' => set.fetch('id'), 'groups' => set.fetch('groups'), 'roots' => %w[sqlite3], 'members' => %w[gtk3 sqlite3], 'native_restart' => true)
+      end
+    end
+
     it 'requires both exact-candidate successful consumer receipts' do
       expect(Ruby4Lich5::RecoveryReceipts.verify!(context, receipts)).to be(true)
       expect { Ruby4Lich5::RecoveryReceipts.verify!(context, receipts.first(1)) }.to raise_error(ArgumentError, /required consumer/)
@@ -367,36 +375,65 @@ RSpec.describe Ruby4Lich5::PromotionPlan do
     it 'also requires exact selected-candidate reader identity and applicable members for range-aware recovery' do
       context['ranged_consumer'] = { 'commit' => 'f' * 40, 'sha256' => 'a' * 64, 'policy_sha256' => 'b' * 64 }
       context['ranged_members'] = %w[gtk3 sqlite3 added-dependency]
+      context['ranged_startup_sets'] = Ruby4Lich5::RecoveryConsumers.startup_sets
       context['supported_startup_policy'] = { 'clients' => %w[current oldest ranged] }
       modern = receipts.first.merge('consumer' => 'ranged', 'consumer_commit' => 'f' * 40, 'consumer_sha256' => 'a' * 64,
                                     'members' => context.fetch('ranged_members'),
                                     'supported_startup_policy_sha256' => Digest::SHA256.hexdigest(JSON.generate(context.fetch('supported_startup_policy'))))
       expect { Ruby4Lich5::RecoveryReceipts.verify!(context, receipts) }.to raise_error(ArgumentError, /required consumer/)
-      expect(Ruby4Lich5::RecoveryReceipts.verify!(context, receipts + [modern])).to be(true)
+      expect { Ruby4Lich5::RecoveryReceipts.verify!(context, receipts + [modern]) }.to raise_error(ArgumentError, /required consumer/)
+      expect(Ruby4Lich5::RecoveryReceipts.verify!(context, receipts + [modern] + startup_receipts(modern))).to be(true)
       modern['consumer_sha256'] = '0' * 64
-      expect { Ruby4Lich5::RecoveryReceipts.verify!(context, receipts + [modern]) }.to raise_error(ArgumentError, /consumer or completion identity/)
+      expect { Ruby4Lich5::RecoveryReceipts.verify!(context, receipts + [modern] + startup_receipts(modern)) }.to raise_error(ArgumentError, /consumer or completion identity/)
+    end
+
+    it 'requires a receipt for each derived startup set that covers its groups, roots and restart' do
+      context['ranged_consumer'] = { 'commit' => 'f' * 40, 'sha256' => 'a' * 64 }
+      context['ranged_members'] = %w[gtk3 sqlite3]
+      context['ranged_startup_sets'] = Ruby4Lich5::RecoveryConsumers.startup_sets
+      context['supported_startup_policy'] = { 'clients' => %w[current oldest ranged] }
+      modern = receipts.first.merge('consumer' => 'ranged', 'consumer_commit' => 'f' * 40, 'consumer_sha256' => 'a' * 64,
+                                    'supported_startup_policy_sha256' => Digest::SHA256.hexdigest(JSON.generate(context.fetch('supported_startup_policy'))))
+      expect(context['ranged_startup_sets']).to eq([{ 'id' => 'ranged-default', 'groups' => %w[default] },
+                                                    { 'id' => 'ranged-default-gtk', 'groups' => %w[default gtk] }])
+      verify = ->(startup) { Ruby4Lich5::RecoveryReceipts.verify!(context, receipts + [modern] + startup) }
+      expect(verify.call(startup_receipts(modern))).to be(true)
+      {
+        'groups' => [%w[default gtk], /different groups/], 'members' => [%w[gtk3 sqlite3 unplanned], /outside the ranged selection/],
+        'roots' => [%w[curses], /roots are not all recovered members/], 'native_restart' => [false, /lacks .*restart/]
+      }.each do |field, (value, message)|
+        startup = startup_receipts(modern)
+        startup.first[field] = value
+        expect { verify.call(startup) }.to raise_error(ArgumentError, message), field
+      end
+      # An edited context can neither drop nor rename a derived set.
+      context['ranged_startup_sets'] = context['ranged_startup_sets'].first(1)
+      expect { verify.call(startup_receipts(modern).first(1)) }.to raise_error(ArgumentError, /derived startup sets/)
     end
 
     it 'requires proof that the approved startup matrix passed before accepting the ranged receipt' do
       context['ranged_consumer'] = { 'commit' => 'f' * 40, 'sha256' => 'a' * 64, 'policy_sha256' => 'b' * 64 }
       context['ranged_members'] = %w[gtk3 sqlite3]
+      context['ranged_startup_sets'] = Ruby4Lich5::RecoveryConsumers.startup_sets
       context['supported_startup_policy'] = { 'clients' => %w[oldest current ranged] }
       modern = receipts.first.merge('consumer' => 'ranged', 'consumer_commit' => 'f' * 40, 'consumer_sha256' => 'a' * 64)
-      expect { Ruby4Lich5::RecoveryReceipts.verify!(context, receipts + [modern]) }.to raise_error(ArgumentError, /startup policy receipt/)
+      expect { Ruby4Lich5::RecoveryReceipts.verify!(context, receipts + [modern] + startup_receipts(modern)) }.to raise_error(ArgumentError, /startup policy receipt/)
       modern['supported_startup_policy_sha256'] = Digest::SHA256.hexdigest(JSON.generate(context.fetch('supported_startup_policy')))
-      expect(Ruby4Lich5::RecoveryReceipts.verify!(context, receipts + [modern])).to be(true)
+      expect(Ruby4Lich5::RecoveryReceipts.verify!(context, receipts + [modern] + startup_receipts(modern))).to be(true)
     end
 
     it 'requires a startup matrix whenever a ranged consumer is required' do
       context['ranged_consumer'] = { 'commit' => 'f' * 40, 'sha256' => 'a' * 64 }
       context['ranged_members'] = context.fetch('expected_members')
+      context['ranged_startup_sets'] = Ruby4Lich5::RecoveryConsumers.startup_sets
       modern = receipts.first.merge('consumer' => 'ranged', 'consumer_commit' => 'f' * 40, 'consumer_sha256' => 'a' * 64)
-      expect { Ruby4Lich5::RecoveryReceipts.verify!(context, receipts + [modern]) }.to raise_error(ArgumentError, /requires.*matrix/)
+      expect { Ruby4Lich5::RecoveryReceipts.verify!(context, receipts + [modern] + startup_receipts(modern)) }.to raise_error(ArgumentError, /requires.*matrix/)
     end
 
     it 'loads all required receipts through the actual CLI and fails on missing or unproven ranged recovery' do
       context['ranged_consumer'] = { 'commit' => 'f' * 40, 'sha256' => 'a' * 64 }
       context['ranged_members'] = context.fetch('expected_members')
+      context['ranged_startup_sets'] = Ruby4Lich5::RecoveryConsumers.startup_sets
       context['supported_startup_policy'] = { 'clients' => %w[current oldest ranged] }
       modern = receipts.first.merge('consumer' => 'ranged', 'consumer_commit' => 'f' * 40, 'consumer_sha256' => 'a' * 64,
                                     'supported_startup_policy_sha256' => Digest::SHA256.hexdigest(JSON.generate(context.fetch('supported_startup_policy'))))
@@ -404,10 +441,15 @@ RSpec.describe Ruby4Lich5::PromotionPlan do
       Dir.mktmpdir do |directory|
         path = File.join(directory, 'context.json')
         File.write(path, JSON.generate(context))
-        (receipts + [modern]).each { |receipt| File.write(File.join(directory, "#{receipt.fetch('consumer')}.json"), JSON.generate(receipt)) }
+        (receipts + [modern] + startup_receipts(modern)).each { |receipt| File.write(File.join(directory, "#{receipt.fetch('consumer')}.json"), JSON.generate(receipt)) }
         output, status = Open3.capture2e(RbConfig.ruby, cli, path, directory)
         expect(status.success?).to be(true), output
-        expect(output).to include('3 exact-candidate')
+        expect(output).to include('5 exact-candidate')
+        File.delete(File.join(directory, 'ranged-default.json'))
+        output, status = Open3.capture2e(RbConfig.ruby, cli, path, directory)
+        expect(status.success?).to be(false)
+        expect(output).to include('ranged-default.json')
+        File.write(File.join(directory, 'ranged-default.json'), JSON.generate(startup_receipts(modern).first))
         modern['consumer_commit'] = '0' * 40
         File.write(File.join(directory, 'ranged.json'), JSON.generate(modern))
         output, status = Open3.capture2e(RbConfig.ruby, cli, path, directory)
@@ -442,24 +484,29 @@ RSpec.describe Ruby4Lich5::PromotionPlan do
       before do
         context['ranged_consumer'] = { 'commit' => 'f' * 40, 'sha256' => 'a' * 64 }
         context['ranged_members'] = context.fetch('expected_members')
+        context['ranged_startup_sets'] = Ruby4Lich5::RecoveryConsumers.startup_sets
         context['supported_startup_policy'] = { 'clients' => %w[ranged-core ranged-gtk], 'platform_scope' => scope }
       end
 
       it 'requires only the in-scope consumers for that platform and keeps x64 at all three' do
-        expect(Ruby4Lich5::RecoveryReceipts.required_consumers(context)).to eq(%w[ranged])
-        expect(Ruby4Lich5::RecoveryReceipts.verify!(context, [modern])).to be(true)
-        expect { Ruby4Lich5::RecoveryReceipts.verify!(context, receipts + [modern]) }.to raise_error(ArgumentError, /required consumer/)
+        expect(Ruby4Lich5::RecoveryReceipts.required_consumers(context)).to eq(%w[ranged ranged-default ranged-default-gtk])
+        expect(Ruby4Lich5::RecoveryReceipts.verify!(context, [modern] + startup_receipts(modern))).to be(true)
+        expect { Ruby4Lich5::RecoveryReceipts.verify!(context, [modern]) }.to raise_error(ArgumentError, /required consumer/)
+        expect { Ruby4Lich5::RecoveryReceipts.verify!(context, receipts + [modern] + startup_receipts(modern)) }.to raise_error(ArgumentError, /required consumer/)
         expect { Ruby4Lich5::RecoveryReceipts.verify!(context, []) }.to raise_error(ArgumentError, /required consumer/)
         scope['legacy'] = %w[oldest]
         context['supported_startup_policy']['platform_scope'] = scope
-        expect(Ruby4Lich5::RecoveryReceipts.required_consumers(context)).to eq(%w[oldest ranged])
+        expect(Ruby4Lich5::RecoveryReceipts.required_consumers(context)).to eq(%w[oldest ranged ranged-default ranged-default-gtk])
         context['supported_startup_policy'] = { 'clients' => %w[current oldest ranged] }
-        expect(Ruby4Lich5::RecoveryReceipts.required_consumers(context)).to eq(%w[current oldest ranged])
+        expect(Ruby4Lich5::RecoveryReceipts.required_consumers(context)).to eq(%w[current oldest ranged ranged-default ranged-default-gtk])
       end
 
       it 'never accepts an out-of-scope skip marker as a receipt' do
         skipped = { 'schema' => 1, 'consumer' => 'ranged', 'skipped' => true, 'platform' => scope['platform'], 'candidate_sha256' => context['candidate_sha256'] }
-        expect { Ruby4Lich5::RecoveryReceipts.verify!(context, [skipped]) }.to raise_error(ArgumentError, /consumer or completion identity/)
+        expect { Ruby4Lich5::RecoveryReceipts.verify!(context, [skipped] + startup_receipts(modern)) }.to raise_error(ArgumentError, /consumer or completion identity/)
+        startup = startup_receipts(modern)
+        startup[0] = skipped.merge('consumer' => startup[0].fetch('consumer'))
+        expect { Ruby4Lich5::RecoveryReceipts.verify!(context, [modern] + startup) }.to raise_error(ArgumentError, /consumer or completion identity/)
       end
 
       it 'rejects a malformed approved scope instead of narrowing the required set' do
@@ -477,11 +524,11 @@ RSpec.describe Ruby4Lich5::PromotionPlan do
         Dir.mktmpdir do |directory|
           path = File.join(directory, 'context.json')
           File.write(path, JSON.generate(context))
-          File.write(File.join(directory, 'ranged.json'), JSON.generate(modern))
+          ([modern] + startup_receipts(modern)).each { |receipt| File.write(File.join(directory, "#{receipt.fetch('consumer')}.json"), JSON.generate(receipt)) }
           File.write(File.join(directory, 'current.json'), JSON.generate('schema' => 1, 'consumer' => 'current', 'skipped' => true))
           output, status = Open3.capture2e(RbConfig.ruby, cli, path, directory)
           expect(status.success?).to be(true), output
-          expect(output).to include('1 exact-candidate')
+          expect(output).to include('3 exact-candidate')
           File.delete(File.join(directory, 'ranged.json'))
           output, status = Open3.capture2e(RbConfig.ruby, cli, path, directory)
           expect(status.success?).to be(false)

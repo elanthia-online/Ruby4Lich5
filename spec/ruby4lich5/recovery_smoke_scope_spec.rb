@@ -5,6 +5,7 @@ require 'digest'
 require 'open3'
 require 'rbconfig'
 require 'tmpdir'
+require 'ruby4lich5/recovery_consumers'
 
 # bin/recovery_smoke.rb refuses non-Windows hosts before anything else; the
 # scope decision runs before any consumer code, lock or RubyInstaller check,
@@ -33,7 +34,8 @@ RSpec.describe 'bin/recovery_smoke.rb platform scope' do
       manifest = JSON.generate('targets' => [{ 'contract' => { 'ruby_inventory' => { 'platform' => platform } } }])
       File.write(File.join(directory, 'manifest.json'), manifest)
       context = { 'manifest_path' => 'manifest.json', 'lock_path' => 'missing-lock.json', 'candidate_sha256' => "sha256:#{Digest::SHA256.hexdigest(manifest)}",
-                  'ranged_consumer' => { 'commit' => 'f' * 40, 'sha256' => 'a' * 64, 'policy_sha256' => 'b' * 64 }, 'supported_startup_policy' => policy }
+                  'ranged_consumer' => { 'commit' => 'f' * 40, 'sha256' => 'a' * 64, 'policy_sha256' => 'b' * 64 }, 'supported_startup_policy' => policy,
+                  'ranged_startup_sets' => Ruby4Lich5::RecoveryConsumers.startup_sets }
       File.write(File.join(directory, 'context.json'), JSON.generate(context))
       receipt = File.join(directory, 'receipts', "#{consumer}.json")
       Dir.mkdir(File.dirname(receipt))

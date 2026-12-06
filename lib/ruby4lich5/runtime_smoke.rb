@@ -6,8 +6,16 @@ require_relative 'smoke_contract'
 module Ruby4Lich5
   # Shared acceptance for factory, baked installer and recovered runtimes.
   class RuntimeSmoke
-    def self.run!(lock, versions: {})
+    # @param only [Array<String>, nil] limit the smoke to these application
+    #   roots (a startup set's); GTK is checked only when gtk3 is among them
+    def self.run!(lock, versions: {}, only: nil)
       contract = SmokeContract.for_lock(lock)
+      if only
+        roots = contract.fetch('roots').select { |entry| only.include?(entry.fetch('name')) }
+        raise 'smoke selection names no application root' if roots.empty?
+
+        contract = contract.merge('roots' => roots, 'gtk' => roots.any? { |entry| entry.fetch('name') == 'gtk3' })
+      end
       contract.fetch('roots').each do |entry|
         name, version = entry.values_at('name', 'version')
         version = versions.fetch(name, version)

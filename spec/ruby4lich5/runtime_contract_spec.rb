@@ -37,6 +37,7 @@ RSpec.describe Ruby4Lich5::RuntimeContract do
       FileUtils.cp(described_class::READER, File.join(directory, 'lib/runtime_gem_contract.rb'))
       FileUtils.cp(File.expand_path('../../vendor/lich5/recovery_unit_policy.rb', __dir__), File.join(directory, 'lib/recovery_unit_policy.rb'))
       FileUtils.cp(File.expand_path('../../vendor/lich5/dependency_recovery-ranged.rb', __dir__), File.join(directory, 'lib/dependency_recovery.rb'))
+      FileUtils.cp(File.expand_path('../../vendor/lich5/gemcheck-ranged.rb', __dir__), File.join(directory, 'lib/gemcheck.rb'))
       File.write(File.join(directory, 'lib/version.rb'), "LICH_VERSION = '5.24.0'\nREQUIRED_RUBY = '4.0'\n")
       # The reviewed archive reader, once one is pinned; nothing while the pin is empty.
       reader = File.join(Ruby4Lich5::ReviewedArchiveReader::VENDORED, 'lib')
@@ -260,6 +261,13 @@ RSpec.describe Ruby4Lich5::RuntimeContract do
     FileUtils.mkdir_p(File.join(@source, 'lib/archive'))
     File.write(File.join(@source, 'lib/archive/zip.rb'), '# unreviewed reader')
     expect { contract }.to raise_error(described_class::Error, /archive reader differs from reviewed source/)
+  end
+
+  it 'rejects a candidate startup checker that differs from the reviewed gemcheck.rb, including a missing one' do
+    File.write(File.join(@source, 'lib/gemcheck.rb'), "#{File.read(File.join(@source, 'lib/gemcheck.rb'))}# log wording\n")
+    expect { contract }.to raise_error(described_class::Error, /startup checker differs from reviewed gemcheck/)
+    File.delete(File.join(@source, 'lib/gemcheck.rb'))
+    expect { contract }.to raise_error(described_class::Error, /startup checker differs from reviewed gemcheck/)
   end
 
   it 'rejects an abbreviated candidate SHA' do

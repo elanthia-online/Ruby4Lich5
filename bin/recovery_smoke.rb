@@ -10,6 +10,8 @@ require_relative '../lib/ruby4lich5/verified_https'
 require_relative '../lib/ruby4lich5/recovery_sequence'
 require_relative '../lib/ruby4lich5/ruby_inventory'
 require_relative '../lib/ruby4lich5/supported_startup_policy'
+require_relative '../lib/ruby4lich5/startup_groups'
+require_relative '../lib/ruby4lich5/startup_set_recovery'
 
 abort "Usage: #{$PROGRAM_NAME} <consumer> <context_json> <receipt_json>" unless ARGV.size == 3
 key, context_path, receipt_path = ARGV
@@ -38,6 +40,11 @@ begin
     exit 0
   end
 
+  # A startup set (ranged-default, ranged-default-gtk) runs the ranged
+  # consumer's sealed source the way that release's Windows startup does:
+  # GemCheck.verify_windows! for one group set (StartupSetRecovery).
+  startup_set = Ruby4Lich5::RecoveryReceipts.startup_sets(context).find { |set| set.fetch('id') == key } if context.key?('ranged_consumer')
+  ranged = key == 'ranged' || startup_set
   consumer = Ruby4Lich5::RecoveryConsumers.entry(key, context: context)
   require consumer.fetch('absolute_path')
   lock = Ruby4Lich5::ResolutionLock.from_h(JSON.parse(File.read(File.expand_path(context.fetch('lock_path'), File.dirname(context_path)), encoding: 'bom|utf-8')))
@@ -47,10 +54,13 @@ begin
   target = manifest.fetch('targets').find { |item| item['ruby_abi'] == lock.ruby_abi && item['platform'] == lock.platform }
   raise 'candidate lacks the selected runtime target' unless target
 
-  if key == 'ranged'
-    policy_digest = Ruby4Lich5::SupportedStartupPolicy.verify!(
-      manifest_bytes: bytes, context: context, source_directory: File.expand_path('..', File.dirname(consumer.fetch('absolute_path')))
-    )
+  if ranged
+    source_directory = File.expand_path('..', File.dirname(consumer.fetch('absolute_path')))
+    # Also checks the sealed lib/gemcheck.rb against the reviewed copy.
+    policy_digest = Ruby4Lich5::SupportedStartupPolicy.verify!(manifest_bytes: bytes, context: context, source_directory: source_directory)
+    if startup_set && Ruby4Lich5::StartupGroups.sets_for(File.join(source_directory, 'lib/gemcheck.rb')) != context.fetch('ranged_startup_sets')
+      raise 'candidate startup checker derives different startup sets than inspection recorded'
+    end
     target = target.merge('units' => Lich::RecoveryUnitPolicy.select(target, context.fetch('lich_version')))
   else
     units = target.fetch('units').reject { |unit| unit.key?('lich_versions') }
@@ -82,8 +92,25 @@ begin
     end
     result
   end
-  recovery = Lich::DependencyRecovery.new(manifest_url: context.fetch('manifest_url'), temp_dir: File.dirname(receipt_path), http_get: fetch, **(key == 'ranged' ? { lich_version: context.fetch('lich_version') } : {}))
+  recovery = Lich::DependencyRecovery.new(manifest_url: context.fetch('manifest_url'), temp_dir: File.dirname(receipt_path), http_get: fetch, **(ranged ? { lich_version: context.fetch('lich_version') } : {}))
   target.fetch('units').each { |unit| recovery.send(:validate_unit!, unit) }
+  if startup_set
+    require File.join(source_directory, 'lib/accepted_gem_policy.rb')
+    roots = Lich::RuntimeGemContract.new(gemfile: File.binread(File.join(source_directory, 'Gemfile')), groups: startup_set.fetch('groups').map(&:to_sym)).roots
+    result = Ruby4Lich5::StartupSetRecovery.run(recovery: recovery, policy: Lich::AcceptedGemPolicy.new(recovery: recovery), roots: roots,
+                                                pending: pending, pending_path: pending_path, lock: lock)
+    exit 0 if result == :restarting
+    receipt = {
+      'schema' => 1, 'consumer' => key, 'consumer_commit' => consumer.fetch('commit'), 'consumer_sha256' => consumer.fetch('sha256'),
+      'candidate_sha256' => expected_digest, 'change_sha256' => context.fetch('change_sha256'),
+      'source_sha' => context.fetch('source_sha'), 'assets' => context.fetch('assets'),
+      'ruby_installer_version' => lock.ruby_installer_version, 'ruby_archive_digest' => context.fetch('ruby_archive_digest'),
+      'groups' => startup_set.fetch('groups'), 'roots' => result.fetch(:roots), 'members' => result.fetch(:members),
+      'native_restart' => true, 'success' => true, 'supported_startup_policy_sha256' => policy_digest
+    }
+    File.write(receipt_path, JSON.pretty_generate(receipt))
+    exit 0
+  end
   # The ranged consumer's Windows startup (GemCheck.verify_windows!) repairs the
   # whole pending plan in one deferred replacement and always restarts; mirror
   # those exact arguments. Older consumers keep one native unit per recovery.
@@ -120,7 +147,7 @@ begin
     'ruby_installer_version' => lock.ruby_installer_version, 'ruby_archive_digest' => context.fetch('ruby_archive_digest'),
     'members' => names.sort, 'native_restart' => restart_used, 'success' => true
   }
-  receipt['supported_startup_policy_sha256'] = policy_digest if key == 'ranged'
+  receipt['supported_startup_policy_sha256'] = policy_digest if ranged
   File.write(receipt_path, JSON.pretty_generate(receipt))
 rescue StandardError, LoadError => e
   File.write("#{receipt_path}.error", "#{e.class}: #{e.message}\n") if receipt_path

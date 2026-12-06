@@ -16,9 +16,12 @@ module Ruby4Lich5
       raise "recovery planning failed: #{selected.error}" unless selected.success?
 
       # Conservative all-members gate for consumers that replace at most one
-      # native unit per recovery. Retire this restriction only when the gate
-      # derives and executes each pinned consumer's actual startup sets; a
-      # single-transaction consumer's startup set is the whole pending plan.
+      # native unit per recovery (current, oldest). Their startup sets are not
+      # derived and run separately yet: their gemcheck.rb copies are vendored
+      # (config/recovery-consumers.json), but only the ranged consumer's sets
+      # run, as ranged-<groups> (StartupGroups, StartupSetRecovery). Retire
+      # this restriction only when the legacy consumers' sets run too. A
+      # single-transaction consumer's full-closure run is the whole pending plan.
       if !single_transaction && selected.units.count { |unit| recovery.send(:native_runtime_unit?, unit) } > 1
         raise 'clean recovery acceptance supports at most one native runtime unit; sequencing must not hide an unsupported consumer plan'
       end

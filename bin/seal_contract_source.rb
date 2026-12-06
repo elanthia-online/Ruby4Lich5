@@ -11,7 +11,7 @@ abort "Wrong candidate checkout: #{error}" unless status.success? && head.strip 
 # Plain locals, not constants: contract_source_spec loads this script more
 # than once, and constants would warn on every reload.
 required = %w[Gemfile Gemfile.lock lib/runtime_gem_contract.rb lib/dependency_recovery.rb lib/recovery_unit_policy.rb lib/version.rb
-              lib/accepted_gem_policy.rb lib/startup_policy_compatibility.rb]
+              lib/accepted_gem_policy.rb lib/startup_policy_compatibility.rb lib/gemcheck.rb]
 # The in-process archive reader that recovery requires when it extracts a
 # bundle (lib/zip_archive.rb, later lib/archive.rb and lib/archive/*). Older
 # commits have none of these, so they are copied only when the commit has them;

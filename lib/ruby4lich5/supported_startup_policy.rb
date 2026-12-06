@@ -27,7 +27,11 @@ module Ruby4Lich5
       'lib/dependency_recovery.rb'          => 'dependency_recovery-ranged.rb',
       'lib/recovery_unit_policy.rb'         => 'recovery_unit_policy.rb',
       'lib/accepted_gem_policy.rb'          => 'accepted_gem_policy.rb',
-      'lib/startup_policy_compatibility.rb' => 'startup_policy_compatibility.rb'
+      'lib/startup_policy_compatibility.rb' => 'startup_policy_compatibility.rb',
+      # Not loaded by any checker. Pinned whole because its startup_groups and
+      # required_dependencies decide which roots a startup recovers; the ranged
+      # recovery gate derives its startup sets from it (StartupGroups).
+      'lib/gemcheck.rb'                     => 'gemcheck-ranged.rb'
     }.freeze
     # Only these two pinned historical Gemfiles need this Windows projection.
     # Retire it when both legacy consumers are explicitly retired from CONFIG.

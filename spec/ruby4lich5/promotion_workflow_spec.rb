@@ -12,10 +12,21 @@ RSpec.describe 'Promotion workflow enforcement' do
   let(:root) { File.expand_path('../..', __dir__) }
   let(:workflow) { YAML.load_file(File.join(root, '.github/workflows/promote-gem-candidate.yml')) }
 
+  # The receipt check requires one receipt per startup set the reviewed
+  # gemcheck.rb derives, so a set the matrix lacks would only fail at promote.
+  it 'runs every derived ranged startup set as its own clean recover job' do
+    require 'ruby4lich5/recovery_consumers'
+    matrix = workflow.fetch('jobs').fetch('recover').dig('strategy', 'matrix', 'consumer')
+    expect(matrix).to include(*Ruby4Lich5::RecoveryConsumers.startup_sets.map { |set| set.fetch('id') })
+    ranged_steps = workflow.fetch('jobs').fetch('recover').fetch('steps').select { |step| step['if'].to_s.include?('matrix.consumer') }
+    expect(ranged_steps).not_to be_empty
+    expect(ranged_steps.map { |step| step['if'] }.uniq).to eq(["${{ startsWith(matrix.consumer, 'ranged') }}"])
+  end
+
   it 'permits only manual dispatch and requires both clean consumer jobs before its write job' do
     expect(workflow.fetch(true).keys).to eq(['workflow_dispatch'])
     jobs = workflow.fetch('jobs')
-    expect(jobs.fetch('recover').dig('strategy', 'matrix', 'consumer')).to eq(%w[current oldest ranged])
+    expect(jobs.fetch('recover').dig('strategy', 'matrix', 'consumer')).to eq(%w[current oldest ranged ranged-default ranged-default-gtk])
     expect(jobs.fetch('promote').fetch('needs')).to contain_exactly('inspect', 'recover')
     expect(jobs.fetch('promote').fetch('if')).to include("inputs.mode == 'promote'")
     expect(workflow.fetch('concurrency').fetch('cancel-in-progress')).to be(false)

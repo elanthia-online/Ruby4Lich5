@@ -160,7 +160,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        consumer: [current, oldest, ranged]
+        consumer: [current, oldest, ranged, ranged-default, ranged-default-gtk]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -171,7 +171,7 @@ jobs:
           path: preparation
           digest-mismatch: error
       - name: Select the exact candidate recovery source
-        if: ${{ matrix.consumer == 'ranged' }}
+        if: ${{ startsWith(matrix.consumer, 'ranged') }}
         id: consumer
         shell: powershell
         run: |
@@ -179,19 +179,19 @@ jobs:
           if ($context.ranged_consumer.commit -cnotmatch '\A[0-9a-f]{40}\z') { throw 'Expected full consumer SHA.' }
           "commit=$($context.ranged_consumer.commit)" | Out-File $env:GITHUB_OUTPUT -Append -Encoding utf8
       - uses: ruby/setup-ruby@13841a643d859a0b8166ebb0211afbf488121be4 # v1.346.0
-        if: ${{ matrix.consumer == 'ranged' }}
+        if: ${{ startsWith(matrix.consumer, 'ranged') }}
         with:
           bundler-cache: false
           bundler: none
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ matrix.consumer == 'ranged' }}
+        if: ${{ startsWith(matrix.consumer, 'ranged') }}
         with:
           repository: elanthia-online/lich-5
           ref: ${{ steps.consumer.outputs.commit }}
           path: range-consumer-checkout
           persist-credentials: false
       - name: Seal candidate recovery bytes without checkout transformations
-        if: ${{ matrix.consumer == 'ranged' }}
+        if: ${{ startsWith(matrix.consumer, 'ranged') }}
         shell: powershell
         run: |
           $context = Get-Content preparation/gate-context.json -Raw | ConvertFrom-Json
