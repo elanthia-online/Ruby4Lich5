@@ -45,6 +45,8 @@ WITH_GTK=1
 NO_GTK_FLAG=0
 BUNDLE_WITHOUT_KEPT=""
 STAGE_DIR=""
+LIB_OLD=""            # the previous lib/, parked in the Lich folder during the swap
+LIB_SWAP=""           # pending while lib/ is being swapped, placed once the new one is in
 LICH_WORK=""          # the Lich release being installed: staged, then placed
 MODIFY_RC=1
 ASSUME_YES=0
@@ -213,9 +215,20 @@ fetch() {
 # A value quoted for pasting into a shell (paths with spaces, for example).
 q() { printf '%q' "$1"; }
 
+# Runs on every exit, including Ctrl-C, a closed terminal or a TERM. A lib/
+# swap that didn't finish is undone first: a partial new lib/ goes and the
+# parked previous one is renamed back, so the folder keeps a whole lib/.
 cleanup() {
-  [ -z "$STAGE_DIR" ] || rm -rf "$STAGE_DIR"
-  [ -z "$TMP_DIR" ] || rm -rf "$TMP_DIR"
+  if [ -n "$LIB_OLD" ] && { [ -e "$LIB_OLD" ] || [ -L "$LIB_OLD" ]; }; then
+    if [ "$LIB_SWAP" = pending ]; then
+      { rm -rf "${LICH_DIR:?}/lib" && mv "$LIB_OLD" "$LICH_DIR/lib"; } \
+        || printf "Couldn't put the previous lib/ back from %s. Run this again to reinstall Lich's lib/.\n" "$LIB_OLD" >&2
+    else
+      rm -rf "$LIB_OLD" || printf "Couldn't remove %s; you can delete it.\n" "$LIB_OLD" >&2
+    fi
+  fi
+  [ -z "$STAGE_DIR" ] || rm -rf "$STAGE_DIR" || true
+  [ -z "$TMP_DIR" ] || rm -rf "$TMP_DIR" || true
 }
 
 # ---------------------------------------------------------------------------
@@ -857,12 +870,35 @@ stage_lich() {
 }
 
 # What an upgrade of $LICH_DIR couldn't write, one line each: a link (a file
-# the release would write through, or one that leads nowhere), something not
-# writable, or a file where the release has a folder (or the reverse). lib/ is
-# swapped whole, so only the folder itself matters for it.
+# the upgrade would write through, or one that leads nowhere), something not
+# writable, or a file where the upgrade writes a folder (or the reverse).
+# Every path place_lich writes is covered: the release's files, Bundler's
+# Gemfile.lock and .bundle/config (written into the stage after this check,
+# then copied over the folder), and lib/, which is swapped whole and then
+# removed, so it and every folder in it must be writable.
 upgrade_blockers() {
-  local rel dest
+  local rel dest dir
   [ -w "$LICH_DIR" ] || echo "$LICH_DIR (not writable)"
+  if [ ! -e "$LICH_WORK/Gemfile.lock" ]; then
+    dest="$LICH_DIR/Gemfile.lock"
+    if [ -L "$dest" ]; then echo "Gemfile.lock (a link; the upgrade would write through it)"
+    elif [ -d "$dest" ]; then echo "Gemfile.lock (a folder where Bundler writes a file)"
+    elif [ -e "$dest" ] && [ ! -w "$dest" ]; then echo "Gemfile.lock (not writable)"; fi
+  fi
+  dest="$LICH_DIR/.bundle"
+  if [ -L "$dest" ]; then echo ".bundle (a link; the upgrade would write through it)"
+  elif [ -e "$dest" ] && [ ! -d "$dest" ]; then echo ".bundle (a file where Bundler keeps a folder)"
+  elif [ -d "$dest" ]; then
+    if [ -L "$dest/config" ]; then echo ".bundle/config (a link; the upgrade would write through it)"
+    elif [ -d "$dest/config" ]; then echo ".bundle/config (a folder where Bundler writes a file)"
+    elif [ -e "$dest/config" ] && [ ! -w "$dest/config" ]; then echo ".bundle/config (not writable)"
+    elif [ ! -e "$dest/config" ] && [ ! -w "$dest" ]; then echo ".bundle (not writable)"; fi
+  fi
+  if [ -d "$LICH_DIR/lib" ] && [ ! -L "$LICH_DIR/lib" ]; then
+    find "$LICH_DIR/lib" -type d | while IFS= read -r dir; do
+      [ -w "$dir" ] || echo "${dir#"$LICH_DIR"/} (not writable)"
+    done
+  fi
   (cd "$LICH_WORK" && find . -mindepth 1 -path ./lib -prune -o -print) | while IFS= read -r rel; do
     rel="${rel#./}"; dest="$LICH_DIR/$rel"
     if [ -d "$LICH_WORK/$rel" ]; then
@@ -880,8 +916,8 @@ upgrade_blockers() {
 # Puts the checked release in place. A new folder is renamed into place, so an
 # interrupted run leaves either no Lich folder or a complete one. An existing
 # folder is upgraded in place: the release's other entries are copied over
-# their counterparts (into a symlinked scripts/ or data/ too), then lich.rbw
-# and lib/ go in last, lib/ by rename. lib/ is replaced whole, as Lich's own
+# their counterparts (into a symlinked scripts/ or data/ too), then lib/ and
+# lich.rbw go in last, lib/ swapped by rename. lib/ is replaced whole, as Lich's own
 # updater does, because Lich loads whole directories and a file a release
 # renamed or removed must not linger. Anything not in the release (settings,
 # logins, data, logs) is kept. upgrade_blockers ran before anything changed.
@@ -907,23 +943,33 @@ place_lich() {
       run cp "$src" "$LICH_DIR/$name"
     fi || die "Couldn't copy $name into $LICH_DIR. Lich itself (lib/ and lich.rbw) is still the previous version; run this again."
   done
-  # lib/ by rename, put back if the new one can't go in, so the folder is
-  # never left without a lib/ (the stage, which holds lib.old, is deleted on
-  # exit). lich.rbw follows, so it only changes once the new lib/ is there.
-  local had_lib=0
+  # The swap: the previous lib/ is parked inside the Lich folder (a rename in
+  # the same folder, so never a copy, even when the folder is a link onto
+  # another volume), then the new one moves in. Until it's in, any exit,
+  # a failure or a signal, puts the previous lib/ back (cleanup), removing a
+  # partial new one first. lich.rbw follows, so it changes only once the new
+  # lib/ is there.
+  local stale
+  for stale in "$LICH_DIR"/.lib.old.*; do   # left by a run that was killed outright
+    [ -e "$stale" ] || [ -L "$stale" ] || continue
+    run rm -rf "$stale" || warn "Couldn't remove $stale, left by an earlier run; you can delete it."
+  done
+  LIB_SWAP=pending
   if [ -e "$LICH_DIR/lib" ] || [ -L "$LICH_DIR/lib" ]; then
-    run mv "$LICH_DIR/lib" "$STAGE_DIR/lib.old" || die "Couldn't move the old lib/ aside in $LICH_DIR."
-    had_lib=1
+    LIB_OLD="$LICH_DIR/.lib.old.$$"
+    run mv "$LICH_DIR/lib" "$LIB_OLD" || die "Couldn't move the old lib/ aside in $LICH_DIR. Nothing in lib/ changed; run this again."
   fi
-  if ! run mv "$LICH_WORK/lib" "$LICH_DIR/lib"; then
-    [ "$had_lib" -eq 0 ] || mv "$STAGE_DIR/lib.old" "$LICH_DIR/lib" \
-      || die "Couldn't move the new lib/ into $LICH_DIR, or the old one back. Run this again to reinstall Lich's lib/."
-    die "Couldn't move the new lib/ into $LICH_DIR; the previous lib/ is back in place. Run this again."
-  fi
+  run mv "$LICH_WORK/lib" "$LICH_DIR/lib" \
+    || die "Couldn't move the new lib/ into $LICH_DIR. The previous lib/ is put back; run this again."
+  LIB_SWAP=placed
   run cp "$LICH_WORK/lich.rbw" "$LICH_DIR/lich.rbw" || die "Couldn't copy lich.rbw into $LICH_DIR; lib/ is already the new one. Run this again."
+  if [ -n "$LIB_OLD" ]; then
+    run rm -rf "$LIB_OLD" || warn "Couldn't remove the previous lib/ ($LIB_OLD); you can delete it."
+    LIB_OLD=""
+  fi
   # The stage (this shell's working directory since install_gems) goes now.
   if [ "$DRY_RUN" -eq 0 ]; then cd "$LICH_DIR" || true; fi
-  run rm -rf "$STAGE_DIR"
+  run rm -rf "$STAGE_DIR" || warn "Couldn't remove $STAGE_DIR; you can delete it."
   STAGE_DIR=""
   ok "Lich in $LICH_DIR is upgraded to $LICH_TAG (settings and data kept)"
 }
@@ -1004,7 +1050,7 @@ main() {
   printf '%sRuby4Lich5 installer for macOS and Linux%s\n' "$BOLD" "$RESET"
   TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ruby4lich5.XXXXXX")"
   trap cleanup EXIT
-  trap 'exit 130' INT TERM
+  trap 'exit 130' INT TERM HUP
   # Gems go into the Ruby this script installs, not a gem home set elsewhere.
   unset GEM_HOME GEM_PATH
   detect_platform
