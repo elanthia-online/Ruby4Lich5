@@ -11,10 +11,12 @@
 #    GitHub publishes for it.
 #    Like Ruby4Lich5.exe, it goes in <RubyDir>\<version> (C:\Ruby4Lich5 by
 #    default), with <RubyDir>\current pointing at the version in use.
-# 2. Lich: the latest release, checked against its SHA-256, unless the chosen
-#    folder already holds Lich.
-# 3. Gems: the units that Lich's own recovery policy selects for that Lich
-#    version, prebuilt from the manifest, each checked against its SHA-256 and
+# 2. Lich: the latest release, checked against its SHA-256 and staged beside
+#    the Lich folder. A new folder gets it whole; an existing Lich folder is
+#    upgraded in place, only once the gems and Lich's gem check pass with it.
+# 3. Gems: the units that Lich's own recovery policy, read from the staged
+#    release before the Lich folder changes, selects for that Lich version,
+#    prebuilt from the manifest, each checked against its SHA-256 and
 #    installed in the manifest's order. That is the set Lich's startup check
 #    enforces, so Lich starts without a repair and nothing is compiled.
 # 4. Windows integration, as Ruby4Lich5.exe does it: Lich's Ruby on the user
@@ -237,15 +239,29 @@ $exeRoot = @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{edd9ccd
   ForEach-Object { (Get-ItemProperty -LiteralPath $_ -ErrorAction SilentlyContinue).InstallLocation } | Where-Object { $_ } | Select-Object -First 1
 $exeOwnsRuby = $exeRoot -and $state.ruby_root -and (([string]$exeRoot).TrimEnd('\') -eq ([string]$state.ruby_root).TrimEnd('\'))
 # Only current and the folder it points at are the exe's then; the script's
-# other recorded versions are removed as usual.
+# other recorded versions are removed as usual. When current can't be read
+# (gone, or a junction that leads nowhere: the exe treats a failed mklink as
+# non-fatal), which version is the exe's isn't known, so every recorded Ruby
+# folder is kept.
 $exeRubyDir = $null
-if ($exeOwnsRuby -and $state.ruby_link -and (Test-Path -LiteralPath $state.ruby_link)) {
-  $exeRubyDir = [string](@((Get-Item -LiteralPath $state.ruby_link).Target)[0])
-  Write-Host "Kept $($state.ruby_link) and $($exeRubyDir): Ruby4Lich5.exe is installed in $($state.ruby_root) now."
+$rubyDirs = @($state.ruby_dirs)
+if ($exeOwnsRuby) {
+  try {
+    if ($state.ruby_link -and (Test-Path -LiteralPath $state.ruby_link)) {
+      $target = @((Get-Item -LiteralPath $state.ruby_link -ErrorAction Stop).Target)[0]
+      if ($target -and (Test-Path -LiteralPath ([string]$target) -PathType Container)) { $exeRubyDir = [string]$target }
+    }
+  } catch { $exeRubyDir = $null }
+  if ($exeRubyDir) {
+    Write-Host "Kept $($state.ruby_link) and $($exeRubyDir): Ruby4Lich5.exe is installed in $($state.ruby_root) now."
+  } else {
+    $rubyDirs = @()
+    Write-Host "Kept the Ruby folders in $($state.ruby_root): Ruby4Lich5.exe is installed there now, and $($state.ruby_link) doesn't point at a Ruby, so this can't tell which one is the exe's. Repair Ruby4Lich5.exe from Settings > Apps, then delete any version folder it doesn't use."
+  }
 }
 # The junction first (rmdir removes only the link), then the Ruby folders.
 if (-not $exeOwnsRuby -and $state.ruby_link -and (Test-Path -LiteralPath $state.ruby_link)) { Invoke-Rmdir $state.ruby_link }
-foreach ($rubyDir in @($state.ruby_dirs)) {
+foreach ($rubyDir in $rubyDirs) {
   if (-not $rubyDir -or -not (Test-Path -LiteralPath $rubyDir)) { continue }
   if ($exeRubyDir -and ($rubyDir.TrimEnd('\') -eq $exeRubyDir.TrimEnd('\'))) { continue }
   if (Test-Inside $state.lich_dir $rubyDir) { Write-Host "Kept $rubyDir, because the Lich folder is inside it."; continue }
@@ -490,9 +506,9 @@ function Select-LichDir($State, [string]$RubyRoot) {
   }
 }
 
-# The manifest units Lich itself would use: Lich's own recovery policy, run
-# from the Lich folder, picks them for that Lich version (ranged units for its
-# version, legacy units otherwise).
+# The manifest units Lich itself would use: the staged release's own recovery
+# policy picks them for its Lich version (ranged units for its version, legacy
+# units otherwise), before the Lich folder changes.
 $SelectUnitsRuby = @'
 require "json"
 lich, manifest, platform = ARGV
@@ -500,7 +516,7 @@ target = JSON.parse(File.read(manifest))["targets"].find { |t| t["platform"] == 
 abort("The gem manifest has no #{platform} target.") unless target
 require File.join(lich, "lib", "recovery_unit_policy.rb")
 version = File.read(File.join(lich, "lib", "version.rb"))[/^LICH_VERSION = '([^']+)'/, 1]
-abort("Couldn't read LICH_VERSION from the Lich folder.") unless version
+abort("Couldn't read LICH_VERSION from the staged Lich release.") unless version
 units = Lich::RecoveryUnitPolicy.select(target, version)
 puts "# Lich #{version} uses #{units.length} of the manifest's #{target["units"].length} gem units."
 puts units.map { |u| u["id"] }
