@@ -76,6 +76,13 @@ async function temporary(fn) {
     fs.rmSync(directory, {recursive: true, force: true});
   }
 }
+// The coordinator's prepare job writes and uploads the factory request in a
+// step before prepare() dispatches the factory.
+async function prepareWithRequest(service, inputs) {
+  service.writeFactoryRequest(inputs);
+  return service.prepare(inputs);
+}
+
 async function draft(f, directory) {
   for (const name of FILES) fs.writeFileSync(path.join(directory, name), f.files[name]);
   return f.service.draft(directory);
@@ -254,7 +261,7 @@ test('coordinator carries actual inspected digests into promotion and the accept
     candidate_sha256: 'sha256:' + '1'.repeat(64), live_sha256: 'sha256:' + '2'.repeat(64), change_sha256: 'sha256:' + '3'.repeat(64)};
   const receipt = {tag: 'R4L5-v040.002.003', source_sha: sha, installer_run_id: 4};
   f.service.artifactFile = async (_run, _artifact, name) => Buffer.from(JSON.stringify(name === 'promotion-plan.json' ? plan : receipt));
-  await f.service.prepare({'lich5-commit': 'b'.repeat(40), 'installer-version': '040.002.003'});
+  await prepareWithRequest(f.service, {'lich5-commit': 'b'.repeat(40), 'installer-version': '040.002.003'});
   const request = JSON.parse(fs.readFileSync('release-request.json'));
   await f.service.promote(request);
   assert.deepEqual(calls[2].inputs, {mode: 'promote', 'candidate-tag': plan.candidate_tag,
@@ -290,17 +297,33 @@ test('factory failure prevents inspection, approval data and installer dispatch'
   const f = fixture();
   const phases = [];
   f.service.dispatch = async (_workflow, _inputs, phase) => {phases.push(phase); throw new Error('factory failed');};
-  await assert.rejects(f.service.prepare({'lich5-commit': sha, 'installer-version': '040.002.003'}), /factory failed/);
+  await assert.rejects(prepareWithRequest(f.service, {'lich5-commit': sha, 'installer-version': '040.002.003'}), /factory failed/);
   assert.deepEqual(phases, ['factory']);
   assert.equal(fs.existsSync('release-request.json'), false);
 }));
 
-test('a missing release gate stops before factory publication', async () => {
+test('a missing release gate stops before factory publication', async () => temporary(async () => {
   const f = fixture();
   f.rest.repos.getEnvironment = async () => ({data: {protection_rules: []}});
   f.service.dispatch = () => {throw new Error('must not dispatch');};
-  await assert.rejects(f.service.prepare({'lich5-commit': sha, 'installer-version': '040.002.003'}), /configured administrator reviewers/);
-});
+  await assert.rejects(prepareWithRequest(f.service, {'lich5-commit': sha, 'installer-version': '040.002.003'}), /configured administrator reviewers/);
+}));
+
+test('prepare dispatches the factory only from the uploaded factory request for these inputs', async () => temporary(async () => {
+  const f = fixture();
+  f.service.dispatch = () => {throw new Error('must not dispatch');};
+  const inputs = {'lich5-commit': sha, 'installer-version': '040.002.003'};
+  await assert.rejects(f.service.prepare(inputs), /Write and upload the factory request/);
+  f.service.writeFactoryRequest({...inputs, 'lich5-commit': 'c'.repeat(40)});
+  await assert.rejects(f.service.prepare(inputs), /uploaded factory request differs/);
+  f.service.writeFactoryRequest({...inputs, 'accepted-candidate-tag': 'R4L5-gem-bundle-x64-mingw-ucrt-candidate-7-1'});
+  await assert.rejects(f.service.prepare(inputs), /uploaded factory request differs/);
+  fs.writeFileSync('factory-request.json', JSON.stringify({schema: 1, source_sha: 'c'.repeat(40), 'lich5-commit': sha, 'accepted-candidate-tag': ''}));
+  await assert.rejects(f.service.prepare(inputs), /uploaded factory request differs/);
+  assert.throws(() => f.service.writeFactoryRequest({...inputs, 'accepted-candidate-tag': 'R4L5-gem-bundle-aarch64-mingw-ucrt-candidate-7-1'}), /x64 candidate tag/);
+  f.service.context.runAttempt = 2;
+  assert.throws(() => f.service.writeFactoryRequest(inputs), /fresh release request/);
+}));
 
 test('approval for recovery does not authorize Latest when environments have distinct identities', async () => temporary(async directory => {
   const f = fixture();
@@ -602,12 +625,14 @@ test('the coordinator dispatches with its own run token and reads no authenticat
   f.rest.users.getAuthenticated = () => {throw new Error('a run token has no user');};
   const calls = [];
   f.service.dispatch = async (workflow, inputs) => {calls.push({workflow, inputs}); throw new Error('stopped at factory');};
-  await assert.rejects(f.service.prepare({'lich5-commit': sha, 'installer-version': '040.002.003'}), /stopped at factory/);
+  await assert.rejects(prepareWithRequest(f.service, {'lich5-commit': sha, 'installer-version': '040.002.003'}), /stopped at factory/);
   assert.deepEqual(calls, [{workflow: 'ruby4-bundled-gems-suite.yml', inputs: {'lich5-commit': sha, publish: 'true'}}]);
+  assert.deepEqual(JSON.parse(fs.readFileSync('factory-request.json')),
+    {schema: 1, source_sha: sha, 'lich5-commit': sha, 'accepted-candidate-tag': ''});
   const reuse = 'R4L5-gem-bundle-x64-mingw-ucrt-candidate-7-1';
-  await assert.rejects(f.service.prepare({'lich5-commit': sha, 'installer-version': '040.002.003', 'accepted-candidate-tag': reuse}), /stopped at factory/);
+  await assert.rejects(prepareWithRequest(f.service, {'lich5-commit': sha, 'installer-version': '040.002.003', 'accepted-candidate-tag': reuse}), /stopped at factory/);
   assert.equal(calls[1].inputs['accepted-candidate-tag'], reuse);
-  await assert.rejects(f.service.prepare({'lich5-commit': sha, 'installer-version': '040.002.003',
+  await assert.rejects(prepareWithRequest(f.service, {'lich5-commit': sha, 'installer-version': '040.002.003',
     'accepted-candidate-tag': 'R4L5-gem-bundle-aarch64-mingw-ucrt-candidate-7-1'}), /x64 candidate tag/);
   assert.equal(calls.length, 2);
 }));
@@ -970,8 +995,13 @@ function child(phase, {inputs = {}, run = {}, actor = 'github-actions[bot]', tri
   f.rest.actions.getWorkflowRun = async ({run_id}) => ({data: {...coordinator, id: run_id === coordinatorId ? coordinatorId : run_id}});
   f.artifactRuns = [];
   f.approved = {...approvedRequest};
+  f.factoryRequest = {schema: 1, source_sha: sha, 'lich5-commit': sha, 'accepted-candidate-tag': ''};
   f.service.artifactFile = async (runRead, name, filename) => {
     f.artifactRuns.push([runRead.id, name, filename]);
+    if (name === 'factory-request') {
+      if (f.factoryRequest === null) throw new Error('Expected one checksummed run artifact');
+      return Buffer.from(typeof f.factoryRequest === 'string' ? f.factoryRequest : JSON.stringify(f.factoryRequest));
+    }
     return Buffer.from(JSON.stringify(f.approved));
   };
   f.authorize = (options = {}) => f.service.authorizeDispatch({defaultBranchOnly: true, workflowRef: childRef(phaseWorkflow[phase]),
@@ -984,7 +1014,9 @@ for (const phase of ['factory', 'inspect', 'promote', 'installer']) {
     const f = child(phase);
     assert.deepEqual(await f.authorize(), {kind: 'coordinator', runId: coordinatorId, phase});
     assert.deepEqual(f.reviewRuns, phase === 'promote' ? [coordinatorId] : []);
-    assert.deepEqual(f.artifactRuns, ['promote', 'installer'].includes(phase) ? [[coordinatorId, 'release-request', 'release-request.json']] : []);
+    const expected = {factory: [[coordinatorId, 'factory-request', 'factory-request.json']], inspect: [],
+      promote: [[coordinatorId, 'release-request', 'release-request.json']], installer: [[coordinatorId, 'release-request', 'release-request.json']]};
+    assert.deepEqual(f.artifactRuns, expected[phase]);
   });
 }
 
@@ -1102,6 +1134,68 @@ test('the guard still refuses other events and, when asked, other branches', asy
   await assert.rejects(g.authorize(), /Production operations require the default branch/);
   assert.deepEqual(await g.authorize({defaultBranchOnly: false}), {kind: 'manual'});
 });
+
+// --- Factory inputs bound to the coordinator's factory request ---
+
+test('a factory dispatch with every coordinator-unset input at its default, or absent, is accepted', async () => {
+  const defaults = {'ruby-installer-version': '', 'ruby-gnome-version': '', 'runtime-gems': '', 'version-overrides': '{}',
+    'diagnostic-mkmf-logs': 'false', 'accepted-candidate-tag': ''};
+  assert.equal((await child('factory', {inputs: defaults}).authorize()).phase, 'factory');
+  const bare = child('factory');
+  delete bare.context.payload.inputs.platform;
+  delete bare.context.payload.inputs.genesis;
+  assert.equal((await bare.authorize()).phase, 'factory');
+  const reuse = 'R4L5-gem-bundle-x64-mingw-ucrt-candidate-7-1';
+  const bound = child('factory', {inputs: {'accepted-candidate-tag': reuse}});
+  bound.factoryRequest['accepted-candidate-tag'] = reuse;
+  assert.equal((await bound.authorize()).phase, 'factory');
+});
+
+for (const [key, value] of [
+  ['version-overrides', '{"x":"1"}'],
+  ['runtime-gems', 'sqlite3'],
+  ['ruby-installer-version', '4.0.9-1'],
+  ['ruby-gnome-version', '4.3.9'],
+  ['diagnostic-mkmf-logs', 'true'],
+  ['publish', 'false'],
+  ['platform', 'aarch64-mingw-ucrt'],
+  ['genesis', 'true'],
+  ['an-input-added-later', 'anything']
+]) {
+  test(`a factory dispatch with ${key}=${value} is refused`, async () => {
+    await assert.rejects(child('factory', {inputs: {[key]: value}}).authorize(), new RegExp(`Input ${key} is not one the release coordinator sends`));
+  });
+}
+
+test('a factory dispatch without publish is refused', async () => {
+  const f = child('factory');
+  delete f.context.payload.inputs.publish;
+  await assert.rejects(f.authorize(), /Input publish is not one/);
+});
+
+for (const [key, value] of [
+  ['lich5-commit', 'c'.repeat(40)],
+  ['accepted-candidate-tag', 'R4L5-gem-bundle-x64-mingw-ucrt-candidate-7-1']
+]) {
+  test(`a factory dispatch whose ${key} differs from the coordinator's factory request is refused`, async () => {
+    await assert.rejects(child('factory', {inputs: {[key]: value}}).authorize(), new RegExp(`Input ${key} differs from the coordinator's factory request`));
+  });
+}
+
+for (const [label, request, error] of [
+  ['a missing factory-request artifact', null, /Expected one checksummed run artifact/],
+  ['a malformed factory request', 'not json', /JSON/],
+  ['a factory request from another commit', {schema: 1, source_sha: 'c'.repeat(40), 'lich5-commit': sha, 'accepted-candidate-tag': ''}, /factory request differs from this commit/],
+  ['a factory request without its commit', {schema: 1, 'lich5-commit': sha, 'accepted-candidate-tag': ''}, /factory request differs from this commit/],
+  ['a factory request of another schema', {schema: 2, source_sha: sha, 'lich5-commit': sha, 'accepted-candidate-tag': ''}, /factory request differs from this commit/],
+  ['a factory request with an invalid commit', {schema: 1, source_sha: sha, 'lich5-commit': 'main', 'accepted-candidate-tag': ''}, /full Lich SHA/]
+]) {
+  test(`a factory dispatch against ${label} is refused`, async () => {
+    const f = child('factory');
+    f.factoryRequest = request;
+    await assert.rejects(f.authorize(), error);
+  });
+}
 
 // --- In-memory artifact ZIP reading ---
 

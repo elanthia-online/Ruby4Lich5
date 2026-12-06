@@ -892,20 +892,41 @@ administrator who started the coordinator. So the child workflows' first step,
   A mix, such as an administrator re-running a child the coordinator started, is refused.
   Start a fresh coordinator run instead.
 
+**What a child accepts from the coordinator.** Every child input is bound to what the
+coordinator chose:
+
+- **Factory:** before dispatching it, the coordinator uploads a `factory-request` artifact
+  (`factory-request.json`: the commit, `lich5-commit` and `accepted-candidate-tag` from its
+  own inputs). The factory child requires its `lich5-commit` and `accepted-candidate-tag` to
+  equal that file, `publish` to be true, and every other input (`version-overrides`,
+  `runtime-gems`, the RubyInstaller and Ruby-GNOME versions, `diagnostic-mkmf-logs`,
+  `platform`, `genesis`) to be absent or at its default. An input added to the factory later
+  is refused until the check lists it.
+- **Promote and installer:** the inputs must equal the coordinator's `release-request.json`
+  artifact, and promote also needs the coordinator run's recorded `r4l5-recovery-promotion`
+  approval.
+
 **Known limit.** GitHub does not tell a run which run dispatched it. Any workflow in this
 repository whose token has `actions: write`, on any branch, could dispatch a child from
 `main` that names a coordinator run while that run is in progress. The child still runs
-`main`'s reviewed code. What it can reach:
+`main`'s code, with its inputs bound as above. What it can reach:
 
-- while the coordinator builds or inspects: an extra factory build, which publishes an extra
-  candidate prerelease, or an extra read-only inspection;
+- while the coordinator builds or inspects: an extra read-only inspection, of any candidate
+  tag; or an extra factory build, which publishes an extra candidate prerelease, but only
+  from the `lich5-commit` and reuse tag the coordinator's administrator chose;
 - after the recovery approval: a second promotion or installer build with exactly the inputs
-  the administrators approved. A repeated promotion of the now-live candidate refuses, because
-  its `live-sha256` no longer matches, and a second build of the same installer version is
-  refused by draft ownership.
+  the administrators approved.
 
-It cannot promote a candidate, or build an installer version, that the coordinator's
-administrators did not approve. Only someone who can push a branch to this repository can run
+Whichever of two identical children runs first wins. A repeated promotion of the now-live
+candidate refuses, because its `live-sha256` no longer matches, and a second build of the same
+installer version is refused by draft ownership. If the extra child gets there first (it wins
+the promotion concurrency queue, or creates the installer draft first), it is the
+coordinator's own child that fails. The live manifest or draft then still holds exactly the
+approved bytes, so this stops the release but changes nothing that wasn't approved; section 3
+says how to continue.
+
+It cannot promote a candidate, build an installer version, or build a candidate from inputs
+that the coordinator's administrators did not choose. Only someone who can push a branch to this repository can run
 such a workflow; a pull request from a fork gets a read-only token.
 
 ## 2. Cutting a release
@@ -998,9 +1019,22 @@ started. Find out what changed, then continue by hand or start a fresh coordinat
 - **"... must be a repository administrator", "... requires configured administrator
   reviewers"**: an environment's reviewer rule or a reviewer's role changed. Fix the setup
   (section 1) and start a fresh run.
-- **A child refuses its dispatch** ("Release request ..."): the child could not verify the
-  coordinator run. Most often `main` moved, or the coordinator run was re-run or cancelled.
+- **A child refuses its dispatch** ("Release request ...", "Input ... is not one the release
+  coordinator sends", "... factory request ..."): the child could not verify the coordinator
+  run or its inputs. Most often `main` moved, or the coordinator run was re-run or cancelled.
   Start a fresh coordinator run.
+- **The coordinator's own promote or installer child lost to a duplicate** (see "Known
+  limit"): its promotion refuses on `live-sha256`, or its draft refuses on ownership, while
+  another run of the same workflow with the same `release-request` succeeded. Treat that as
+  suspicious: find which workflow dispatched the duplicate, and tell the other
+  administrators. Then check what is live:
+  - **Promotion:** if the live manifest's digest equals the approved `candidate_sha256` (in
+    the coordinator's `release-request` artifact), the approved candidate is promoted.
+    Continue by hand from manual step 5 with that candidate; don't start a fresh coordinator
+    run, which would build and promote another.
+  - **Installer draft:** the draft belongs to the duplicate run. Delete it by id (manual step
+    6, "On failure") and build the installer by hand from manual step 6 with the same
+    candidate and version.
 
 ## 4. Choosing the installer version
 

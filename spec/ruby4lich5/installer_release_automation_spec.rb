@@ -73,6 +73,19 @@ RSpec.describe 'Installer release automation' do
     expect(dispatch.dig('with', 'script')).to include('.prepare(context.payload.inputs)')
   end
 
+  # The factory child checks its lich5-commit and accepted-candidate-tag
+  # against this artifact, so it must be uploaded before the dispatch.
+  it 'uploads the factory request before prepare dispatches the factory' do
+    steps = workflow.fetch('jobs').fetch('prepare').fetch('steps')
+    record = steps.index { |step| step.dig('with', 'script').to_s.include?('.writeFactoryRequest(context.payload.inputs)') }
+    upload = steps.index { |step| step['uses'].to_s.start_with?('actions/upload-artifact@') && step.dig('with', 'name') == 'factory-request' }
+    dispatch = steps.index { |step| step.dig('with', 'script').to_s.include?('.prepare(context.payload.inputs)') }
+    expect([record, upload, dispatch]).to all(be_a(Integer))
+    expect(record).to be < upload
+    expect(upload).to be < dispatch
+    expect(steps.fetch(upload).fetch('with')).to include('path' => 'factory-request.json', 'if-no-files-found' => 'error')
+  end
+
   it 'stores no dispatch credential: only the two dispatching jobs get actions: write, on their own run token' do
     jobs = workflow.fetch('jobs')
     writers = jobs.select { |_id, job| job.dig('permissions', 'actions') == 'write' }.keys

@@ -21,6 +21,27 @@ const CHILD_PHASES = {
   '.github/workflows/promote-gem-candidate.yml': inputs => inputs.mode,
   '.github/workflows/build-ruby4lich5-installer.yaml': inputs => 'installer'
 };
+// What the coordinator chose for its factory build, uploaded as the
+// factory-request artifact before the factory is dispatched.
+const FACTORY_REQUEST = 'factory-request.json';
+const CANDIDATE_TAG = /^R4L5-gem-bundle-x64-mingw-ucrt-candidate-[1-9][0-9]*-[1-9][0-9]*$/;
+// Every ruby4-bundled-gems-suite.yml input. The coordinator sends only
+// lich5-commit, publish and accepted-candidate-tag; the rest must be absent
+// or at the value the coordinator's dispatch leaves them. An input not listed
+// here (a new one added to the workflow later) is refused until it is.
+const FACTORY_INPUTS = {
+  'release-request': () => true,
+  'lich5-commit': () => true,
+  'accepted-candidate-tag': () => true,
+  publish: value => value === 'true',
+  'ruby-installer-version': value => value === undefined || value === '',
+  'ruby-gnome-version': value => value === undefined || value === '',
+  'runtime-gems': value => value === undefined || value === '',
+  'version-overrides': value => value === undefined || value === '{}',
+  'diagnostic-mkmf-logs': value => value === undefined || value === 'false',
+  platform: value => value === undefined || value === 'x64-mingw-ucrt',
+  genesis: value => value === undefined || value === 'false'
+};
 function requireValue(condition, message) {
   if (!condition) throw new Error(message);
 }
@@ -166,14 +187,21 @@ class InstallerRelease {
    * candidate, digests and installer version in the coordinator's own
    * release-request artifact.
    *
+   * The factory phase is bound the same way: every input must be the
+   * coordinator's (factoryInputs), with lich5-commit and
+   * accepted-candidate-tag taken from its factory-request artifact.
+   *
    * Known limit: GitHub does not tell a run which run dispatched it. Any
    * workflow in this repository whose token has actions: write, on any
    * branch, could dispatch a child from the default branch naming an
-   * in-flight coordinator run. Everything that child then runs is the default
-   * branch's reviewed code. What it can reach: an extra factory build (and
-   * candidate prerelease) or an extra read-only inspection while the
-   * coordinator runs, or a replay of the promotion or installer draft the
-   * coordinator's administrators already approved, with the same inputs.
+   * in-flight coordinator run. Everything that child runs is the default
+   * branch's code, with inputs bound as above. What it can reach: an extra
+   * read-only inspection (of a candidate tag it chooses); an extra factory
+   * build, and candidate prerelease, from exactly the lich5-commit and reuse
+   * tag the coordinator's administrator chose; or a replay of the promotion
+   * or installer draft the coordinator's administrators already approved.
+   * A replay that runs first makes the coordinator's own child fail instead:
+   * the bytes are still the approved ones, so it only stops the release.
    */
   async coordinatorDispatch(workflowRef) {
     const inputs = this.context.payload.inputs || {};
@@ -203,9 +231,13 @@ class InstallerRelease {
       requireValue(username && username !== COORDINATOR_BOT, 'The release coordinator must be dispatched by an administrator.');
       await this.admin(username);
     }
-    if (phase === 'factory' || phase === 'inspect') {
+    if (phase === 'inspect') {
       requireValue(!inputs.platform || inputs.platform === 'x64-mingw-ucrt', 'The release coordinator releases only x64-mingw-ucrt.');
       requireValue(String(inputs.genesis ?? 'false') === 'false', 'The release coordinator never runs genesis.');
+      return {kind: 'coordinator', runId, phase};
+    }
+    if (phase === 'factory') {
+      await this.factoryInputs(inputs, run);
       return {kind: 'coordinator', runId, phase};
     }
     if (phase === 'promote') await this.approval('r4l5-recovery-promotion', {runId, runAttempt: run.run_attempt});
@@ -220,6 +252,55 @@ class InstallerRelease {
       requireValue(typeof value === 'string' && actual === value, `Input ${key} differs from the coordinator's approved release request.`);
     }
     return {kind: 'coordinator', runId, phase};
+  }
+
+  /**
+   * A factory build publishes a candidate from its inputs, so every input
+   * must be what the coordinator sent: lich5-commit and accepted-candidate-tag
+   * exactly as in the coordinator run's factory-request artifact, publish
+   * true, and every other input absent or at its default.
+   */
+  async factoryInputs(inputs, run) {
+    for (const [key, value] of Object.entries(inputs)) {
+      const allowed = FACTORY_INPUTS[key];
+      const text = value === undefined || value === null ? undefined : String(value);
+      requireValue(allowed && allowed(text), `Input ${key} is not one the release coordinator sends to the factory.`);
+    }
+    requireValue(String(inputs.publish ?? '') === 'true', 'Input publish is not one the release coordinator sends to the factory.');
+    const recorded = json(await this.artifactFile(run, 'factory-request', FACTORY_REQUEST));
+    requireValue(recorded && recorded.schema === 1 && recorded.source_sha === this.context.sha, 'Coordinator factory request differs from this commit.');
+    const request = this.factoryRequestFor(recorded);
+    for (const key of ['lich5-commit', 'accepted-candidate-tag']) {
+      requireValue(String(inputs[key] ?? '') === request[key], `Input ${key} differs from the coordinator's factory request.`);
+    }
+  }
+
+  /**
+   * The factory request for coordinator inputs (or a request read back),
+   * validated: a full Lich SHA and a blank or x64 accepted candidate tag. The
+   * file the coordinator uploads and the dispatch it then sends both come
+   * from this, so they cannot differ.
+   */
+  factoryRequestFor(inputs) {
+    requireValue(inputs && typeof inputs === 'object' && SHA.test(inputs['lich5-commit']), 'Supply a full Lich SHA');
+    const reuse = inputs['accepted-candidate-tag'] ?? '';
+    requireValue(reuse === '' || CANDIDATE_TAG.test(reuse), 'accepted-candidate-tag must be blank or an x64 candidate tag');
+    const sourceSha = inputs.source_sha ?? this.context.sha;
+    requireValue(inputs.schema === undefined || inputs.schema === 1, 'Unsupported factory request schema');
+    return {schema: 1, source_sha: sourceSha, 'lich5-commit': inputs['lich5-commit'], 'accepted-candidate-tag': reuse};
+  }
+
+  /**
+   * Coordinator step before prepare(): record what the factory build will be
+   * dispatched with, so the workflow can upload it as the factory-request
+   * artifact that the factory child checks its inputs against.
+   */
+  writeFactoryRequest(inputs) {
+    requireValue(SHA.test(inputs['lich5-commit']) && VERSION.test(inputs['installer-version']), 'Supply a full Lich SHA and installer version NNN.NNN.NNN');
+    requireValue(Number(this.context.runAttempt) === 1, 'Start a fresh release request instead of rerunning the coordinator');
+    const request = this.factoryRequestFor({'lich5-commit': inputs['lich5-commit'], 'accepted-candidate-tag': inputs['accepted-candidate-tag'] || ''});
+    fs.writeFileSync(FACTORY_REQUEST, JSON.stringify(request, null, 2) + '\n');
+    return request;
   }
 
   /** Check the initiating event/ref; pinned draft and publish jobs tolerate a newer main. */
@@ -327,13 +408,19 @@ class InstallerRelease {
   async prepare(inputs) {
     requireValue(SHA.test(inputs['lich5-commit']) && VERSION.test(inputs['installer-version']), 'Supply a full Lich SHA and installer version NNN.NNN.NNN');
     const reuse = inputs['accepted-candidate-tag'] || '';
-    requireValue(reuse === '' || /^R4L5-gem-bundle-x64-mingw-ucrt-candidate-[1-9][0-9]*-[1-9][0-9]*$/.test(reuse),
-      'accepted-candidate-tag must be blank or an x64 candidate tag');
+    requireValue(reuse === '' || CANDIDATE_TAG.test(reuse), 'accepted-candidate-tag must be blank or an x64 candidate tag');
     requireValue(Number(this.context.runAttempt) === 1, 'Start a fresh release request instead of rerunning the coordinator');
+    // Dispatch exactly what the uploaded factory request says, and only when
+    // it is what these inputs produce.
+    requireValue(fs.existsSync(FACTORY_REQUEST), 'Write and upload the factory request before dispatching the factory');
+    const factoryRequest = this.factoryRequestFor(json(fs.readFileSync(FACTORY_REQUEST)));
+    requireValue(JSON.stringify(factoryRequest) === JSON.stringify(this.factoryRequestFor({'lich5-commit': inputs['lich5-commit'], 'accepted-candidate-tag': reuse})),
+      'The uploaded factory request differs from this run\'s inputs');
     await this.environment('r4l5-recovery-promotion');
     await this.environment('r4l5-installer-latest');
     const factory = await this.dispatch('ruby4-bundled-gems-suite.yml', {
-      'lich5-commit': inputs['lich5-commit'], publish: 'true', ...(reuse ? {'accepted-candidate-tag': reuse} : {})
+      'lich5-commit': factoryRequest['lich5-commit'], publish: 'true',
+      ...(factoryRequest['accepted-candidate-tag'] ? {'accepted-candidate-tag': factoryRequest['accepted-candidate-tag']} : {})
     }, 'factory');
     const tag = `R4L5-gem-bundle-x64-mingw-ucrt-candidate-${factory.id}-${factory.run_attempt}`;
     const inspection = await this.dispatch('promote-gem-candidate.yml', {mode: 'inspect', 'candidate-tag': tag}, 'inspect');
