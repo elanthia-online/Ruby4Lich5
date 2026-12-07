@@ -231,32 +231,35 @@ foreach ($shortcut in @($state.shortcuts)) {
     }
   }
 }
-# Ruby4Lich5.exe installed into the same folder since: its <version> and
-# current are its own now, so they stay.
+# Ruby4Lich5.exe installed into a folder this script used, now or before a
+# later run moved to another -RubyDir (as the installer advises when the exe
+# takes its folder): the exe's own current and the version it points at are
+# its own then, so they stay. The script's other recorded versions there are
+# removed as usual. When the exe's current can't be read (gone, or a junction
+# that leads nowhere: the exe treats a failed mklink as non-fatal), which
+# version is the exe's isn't known, so every recorded Ruby folder in the
+# exe's folder is kept.
 $exeRoot = @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{edd9ccd7-33cb-4577-a470-fe8fd087eb07}_is1',
   'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{edd9ccd7-33cb-4577-a470-fe8fd087eb07}_is1',
   'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\{edd9ccd7-33cb-4577-a470-fe8fd087eb07}_is1') |
   ForEach-Object { (Get-ItemProperty -LiteralPath $_ -ErrorAction SilentlyContinue).InstallLocation } | Where-Object { $_ } | Select-Object -First 1
-$exeOwnsRuby = $exeRoot -and $state.ruby_root -and (([string]$exeRoot).TrimEnd('\') -eq ([string]$state.ruby_root).TrimEnd('\'))
-# Only current and the folder it points at are the exe's then; the script's
-# other recorded versions are removed as usual. When current can't be read
-# (gone, or a junction that leads nowhere: the exe treats a failed mklink as
-# non-fatal), which version is the exe's isn't known, so every recorded Ruby
-# folder is kept.
+if ($exeRoot) { $exeRoot = ([string]$exeRoot).TrimEnd('\') }
+$exeOwnsRuby = $exeRoot -and $state.ruby_root -and ($exeRoot -eq ([string]$state.ruby_root).TrimEnd('\'))
 $exeRubyDir = $null
 $rubyDirs = @($state.ruby_dirs)
-if ($exeOwnsRuby) {
+if ($exeRoot -and @($rubyDirs | Where-Object { Test-Inside $_ $exeRoot }).Count) {
+  $exeLink = Join-Path $exeRoot 'current'
   try {
-    if ($state.ruby_link -and (Test-Path -LiteralPath $state.ruby_link)) {
-      $target = @((Get-Item -LiteralPath $state.ruby_link -ErrorAction Stop).Target)[0]
+    if (Test-Path -LiteralPath $exeLink) {
+      $target = @((Get-Item -LiteralPath $exeLink -ErrorAction Stop).Target)[0]
       if ($target -and (Test-Path -LiteralPath ([string]$target) -PathType Container)) { $exeRubyDir = [string]$target }
     }
   } catch { $exeRubyDir = $null }
   if ($exeRubyDir) {
-    Write-Host "Kept $($state.ruby_link) and $($exeRubyDir): Ruby4Lich5.exe is installed in $($state.ruby_root) now."
+    Write-Host "Kept $exeLink and $($exeRubyDir): Ruby4Lich5.exe is installed in $exeRoot now."
   } else {
-    $rubyDirs = @()
-    Write-Host "Kept the Ruby folders in $($state.ruby_root): Ruby4Lich5.exe is installed there now, and $($state.ruby_link) doesn't point at a Ruby, so this can't tell which one is the exe's. Repair Ruby4Lich5.exe from Settings > Apps, then delete any version folder it doesn't use."
+    $rubyDirs = @($rubyDirs | Where-Object { -not (Test-Inside $_ $exeRoot) })
+    Write-Host "Kept the Ruby folders in $($exeRoot): Ruby4Lich5.exe is installed there now, and $exeLink doesn't point at a Ruby, so this can't tell which one is the exe's. Repair Ruby4Lich5.exe from Settings > Apps, then delete any version folder it doesn't use."
   }
 }
 # The junction first (rmdir removes only the link), then the Ruby folders.
@@ -388,9 +391,10 @@ function Get-RubyFileCommand {
   try { return [string]$key.GetValue('') } finally { $key.Close() }
 }
 
-# The file class .rb is set to now (RubyFile, another program's, or $null).
-function Get-RbClass {
-  $key = [Microsoft.Win32.Registry]::ClassesRoot.OpenSubKey('.rb')
+# The file class an extension (.rb, .rbw) is set to now (RubyFile or
+# RubyWFile, another program's, or $null).
+function Get-ExtClass([string]$Ext) {
+  $key = [Microsoft.Win32.Registry]::ClassesRoot.OpenSubKey($Ext)
   if (-not $key) { return $null }
   try { return [string]$key.GetValue('') } finally { $key.Close() }
 }
@@ -601,6 +605,11 @@ function Install-Lich5 {
     elseif ($state -and $state.ruby_root) { $rubyRoot = [string]$state.ruby_root }
     else { $rubyRoot = $DefaultRubyDir }
     $rubyRoot = $rubyRoot.TrimEnd('\')
+    # Upgrades and uninstalling remove current and old versions through
+    # cmd.exe's rmdir (Invoke-Rmdir), which can't take these characters.
+    if ($rubyRoot -match '[&|^%<>"]') {
+      throw "$rubyRoot has a character (& | ^ % < > or a quote) that upgrades and uninstalling can't handle. Choose another folder with -RubyDir. Nothing was changed."
+    }
     # Ruby4Lich5.exe uses the same <version> and current names in its folder,
     # and its uninstaller treats that folder as its own, so don't share it.
     $exeLocation = Get-ExeInstallLocation
@@ -627,6 +636,11 @@ function Install-Lich5 {
     }
     # Upgrades and uninstalling replace the Ruby version folders and current,
     # so Lich can't live inside one (<RubyDir>\Lich5 itself is fine).
+    # A Ruby folder inside a new Lich folder would make that folder non-empty
+    # before Lich is moved into it.
+    if (-not $existing -and $lichDir.TrimEnd('\') -ne $rubyRoot -and (Test-Inside $rubyRoot $lichDir)) {
+      throw "The Ruby folder $rubyRoot is inside the new Lich folder $lichDir. Put them side by side, or Lich inside the Ruby folder (for example -RubyDir C:\Games\Ruby -Dir C:\Games\Ruby\Lich5). Nothing was changed."
+    }
     if ($lichDir.TrimEnd('\') -eq $rubyRoot) {
       throw "$lichDir is the Ruby folder itself. Choose another place with -Dir, such as $(Join-Path $rubyRoot 'Lich5')."
     }
@@ -640,8 +654,12 @@ function Install-Lich5 {
     # another Ruby); one this script set up earlier is updated.
     $rubyFileCommand = Get-RubyFileCommand
     $ours = @(@($RubyLink) + @($(if ($state) { $state.ruby_link })) | Where-Object { $_ -and $rubyFileCommand -and $rubyFileCommand.Contains([string]$_) })
-    $rbClass = Get-RbClass
-    $associate = -not $NoAssociations -and ($ours.Count -or (-not $rubyFileCommand -and (-not $rbClass -or $rbClass -eq 'RubyFile')))
+    # Both extensions must still name the Ruby classes (or nothing): the
+    # script sets both, so one claimed by an editor leaves both alone.
+    $rbClass = Get-ExtClass '.rb'
+    $rbwClass = Get-ExtClass '.rbw'
+    $extsFree = (-not $rbClass -or $rbClass -eq 'RubyFile') -and (-not $rbwClass -or $rbwClass -eq 'RubyWFile')
+    $associate = -not $NoAssociations -and $extsFree -and ($ours.Count -or -not $rubyFileCommand)
     # A Ruby on the system PATH comes before the user PATH in new windows.
     # (Test-Path, not Join-Path: Join-Path fails on a quoted entry or a missing drive.)
     $otherRuby = @([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';' | Where-Object {
@@ -658,7 +676,7 @@ function Install-Lich5 {
     if ($NoPath) { Write-Info 'PATH:          unchanged (-NoPath)' } else { Write-Info "PATH:          adds $RubyLink\bin to your user PATH" }
     if ($associate) { Write-Info 'Files:         .rb and .rbw open with this Ruby (-NoAssociations to skip)' }
     elseif ($NoAssociations) { Write-Info 'Files:         .rb and .rbw associations unchanged (-NoAssociations)' }
-    else { Write-Info "Files:         .rb and .rbw associations left as they are ($(if ($rubyFileCommand) { "they open with: $rubyFileCommand" } else { ".rb is set to $rbClass" }))" }
+    else { Write-Info "Files:         .rb and .rbw associations left as they are ($(if ($rubyFileCommand) { "they open with: $rubyFileCommand" } else { ".rb is set to $(if ($rbClass) { $rbClass } else { 'nothing' }), .rbw to $(if ($rbwClass) { $rbwClass } else { 'nothing' })" }))" }
     if ($AddShortcut) { Write-Info 'Shortcuts:     Lich5 in the Start menu, and Start Lich5 on the Desktop' }
     else { Write-Info 'Shortcuts:     none, as with Ruby4Lich5.exe (-AddShortcut adds Desktop and Start menu ones)' }
     if ($DevKit) {
