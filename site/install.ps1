@@ -676,7 +676,9 @@ function Install-Lich5 {
     if ($NoPath) { Write-Info 'PATH:          unchanged (-NoPath)' } else { Write-Info "PATH:          adds $RubyLink\bin to your user PATH" }
     if ($associate) { Write-Info 'Files:         .rb and .rbw open with this Ruby (-NoAssociations to skip)' }
     elseif ($NoAssociations) { Write-Info 'Files:         .rb and .rbw associations unchanged (-NoAssociations)' }
-    else { Write-Info "Files:         .rb and .rbw associations left as they are ($(if ($rubyFileCommand) { "they open with: $rubyFileCommand" } else { ".rb is set to $(if ($rbClass) { $rbClass } else { 'nothing' }), .rbw to $(if ($rbwClass) { $rbwClass } else { 'nothing' })" }))" }
+    # An extension held by another class is the reason when there is one; the
+    # RubyFile command (another Ruby's) only otherwise.
+    else { Write-Info "Files:         .rb and .rbw associations left as they are ($(if (-not $extsFree -or -not $rubyFileCommand) { ".rb is set to $(if ($rbClass) { $rbClass } else { 'nothing' }), .rbw to $(if ($rbwClass) { $rbwClass } else { 'nothing' })" } else { "they open with: $rubyFileCommand" }))" }
     if ($AddShortcut) { Write-Info 'Shortcuts:     Lich5 in the Start menu, and Start Lich5 on the Desktop' }
     else { Write-Info 'Shortcuts:     none, as with Ruby4Lich5.exe (-AddShortcut adds Desktop and Start menu ones)' }
     if ($DevKit) {
