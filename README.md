@@ -4,9 +4,11 @@ The installer for [Lich5](https://github.com/elanthia-online/lich-5), the script
 DragonRealms and GemStone IV.
 
 Ruby4Lich5 sets up everything Lich needs in one step: Ruby 4, GTK3, the native gems Lich uses,
-and the latest Lich5. The gems come prebuilt, so you don't need Ruby already installed or
-a compiler. An optional development toolchain (MSYS2/RIDK on Windows) is only needed if you
-build or modify gems yourself.
+and the latest Lich5. You don't need Ruby already installed. On Windows the gems come prebuilt,
+so you don't need a compiler either; an optional development toolchain (MSYS2/RIDK) is only
+needed if you build or modify gems yourself. The macOS and Linux install script builds the
+native gems with your system's compiler, and sets that up (on macOS, Apple's Command Line
+Tools) if it's missing.
 
 ## Download
 
@@ -16,6 +18,20 @@ Supported platforms today:
 
 - **Windows 11:** `Ruby4Lich5.exe`. It installs an x64 Ruby, which runs natively on x64 PCs
   and under x64 emulation on Windows 11 on ARM. Older Windows versions aren't supported.
+
+- **macOS and Linux:** one command installs Ruby, Lich's gems and the latest Lich5:
+
+  ```sh
+  curl -fsSL https://ruby4lich5.elanthia.online/install.sh | bash
+  ```
+
+- **Windows from PowerShell (x64 and ARM64):** a one-command alternative to `Ruby4Lich5.exe`:
+
+  ```powershell
+  irm https://ruby4lich5.elanthia.online/install.ps1 | iex
+  ```
+
+  Options, upgrades and uninstalling: [Install scripts](https://github.com/elanthia-online/Ruby4Lich5/wiki/Install-Scripts).
 
 Support for more platforms and architectures is planned; see the
 [Roadmap](https://github.com/elanthia-online/Ruby4Lich5/wiki/Roadmap).
@@ -41,7 +57,7 @@ The [wiki](https://github.com/elanthia-online/Ruby4Lich5/wiki) explains how Ruby
 
 | You are... | Start with |
 |---|---|
-| A player | [Installing](https://github.com/elanthia-online/Ruby4Lich5/wiki/Installing-Ruby4Lich5) · [FAQ](https://github.com/elanthia-online/Ruby4Lich5/wiki/FAQ) |
+| A player | [Installing](https://github.com/elanthia-online/Ruby4Lich5/wiki/Installing-Ruby4Lich5) · [Install scripts](https://github.com/elanthia-online/Ruby4Lich5/wiki/Install-Scripts) · [FAQ](https://github.com/elanthia-online/Ruby4Lich5/wiki/FAQ) |
 | A lich-5 developer | [Architecture](https://github.com/elanthia-online/Ruby4Lich5/wiki/Architecture) · [Supported Lich clients](https://github.com/elanthia-online/Ruby4Lich5/wiki/Supported-Lich-Clients) |
 | An administrator cutting a release | [Release runbook](https://github.com/elanthia-online/Ruby4Lich5/wiki/Release-Runbook) |
 | A contributor | [Development and testing](https://github.com/elanthia-online/Ruby4Lich5/wiki/Development-and-Testing) · [Design decisions](https://github.com/elanthia-online/Ruby4Lich5/wiki/Design-Decisions) |
