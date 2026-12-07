@@ -1,6 +1,6 @@
 {
   "repository": "elanthia-online/lich-5",
-  "commit": "b079a818a51cf759e89a9b2da3983ed1c4dadafe",
+  "commit": "837ff41254e590c6b77fce05b83f62b19a5df9f9",
   "reader_sha256": "4155918d99119bd8f674f8f9917629e863775403cdf6ddd644e2608019e16843",
   "fixture": "spec/fixtures/lich5-contract/current"
 }
