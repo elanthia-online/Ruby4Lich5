@@ -986,9 +986,12 @@ The coordinator does not touch aarch64. Run aarch64's steps 1, 2 and 4 by hand, 
 - Dispatch the aarch64 factory and inspect alongside the coordinator's `prepare` job.
 - Approve `r4l5-recovery-promotion` only after the aarch64 inspect has passed, so a failing
   aarch64 build does not leave x64 promoted alone.
-- Promote aarch64 by hand once the coordinator's promote child has finished. Check the
-  "Manual writes take no lock" query first; the coordinator's installer build may then be
-  running, which is fine for an aarch64 promote, since it is in the x64 group.
+- After the coordinator's x64 promote child succeeds, dispatch the aarch64 promotion by
+  hand with its own inspected hashes. Check only for competing aarch64 work
+  (`promote-gem-candidate.yml` runs with `platform=aarch64-mingw-ucrt`). The coordinator
+  run and its installer build are expected to be in progress at this point, and they use
+  the x64 concurrency group, not aarch64's. Keep the empty-result "Manual writes take no
+  lock" check for direct manual writes such as a rollback restore or publish.
 
 ## 3. If a run fails
 
@@ -1006,14 +1009,22 @@ started. Find out what changed, then continue by hand or start a fresh coordinat
 - **The installer child failed, or acceptance failed and you rejected
   `r4l5-installer-latest`**: the candidate is already promoted. Don't start a fresh
   coordinator run, which would build and promote another candidate. Continue by hand from
-  manual step 6 with the same candidate. If a draft exists, it belongs to the coordinator's
-  installer child; delete it by id first (manual step 6, "On failure").
+  manual step 6 with the same candidate. A draft for that version may belong to the failed
+  installer child or to another build (a manual build can create it first). Delete one
+  only after its body's `Source:` and `Build run:` lines name the failed child's commit
+  and run, and its release ID and draft state are what you expect (manual step 6, "On
+  failure"). If ownership differs or is unclear, leave the draft and coordinate with
+  whoever started that build.
 - **A child timed out** ("... timed out: <url>; inspect before starting another request"):
   the coordinator stops polling after 180 minutes, but the child may still be running. Open
   the child run and wait for it to finish before deciding which case above applies.
 - **`publish_latest` failed**: read `publication-status.json` in the
-  `published-installer-receipt` artifact. `not-published` means the draft is unchanged; you
-  can publish it by hand (manual step 8). `publication-uncertain` or
+  `published-installer-receipt` artifact. `not-published` means the job did not attempt
+  the write. It is recorded before the job rechecks the administrator approval, draft
+  identity, assets and live manifest, so it does not mean those checks passed. Read the
+  job's error and resolve that check first: for example, a lost `r4l5-installer-latest`
+  approval needs a fresh approval, which manual step 8 does not check for you. Only then
+  publish by hand (manual step 8). `publication-uncertain` or
   `published-unverified` means the write may have happened: check the release by id and
   Latest, as in manual step 8, before doing anything else. The write is never retried.
 - **"... must be a repository administrator", "... requires configured administrator
