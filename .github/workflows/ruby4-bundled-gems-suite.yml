@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       release-request:
-        description: "Optional release coordinator correlation ID; does not grant approval."
+        description: "Set only by the release coordinator. A manual dispatch may leave it blank; it grants nothing to a person."
         required: false
         default: ""
       publish:
@@ -57,8 +57,10 @@ on:
         default: false
         type: boolean
 
+# actions: read lets require-admin-dispatch verify a release coordinator dispatch.
 permissions:
   contents: read
+  actions: read
 
 jobs:
   # Validates the platform input against config/platforms.json and hands its
@@ -2182,6 +2184,7 @@ jobs:
       queue: max
     permissions:
       contents: write
+      actions: read
     env:
       GEM_PLATFORM: ${{ needs.select_platform.outputs.platform }}
       R4L5_GEM_BUNDLE_TAG: ${{ needs.select_platform.outputs.gem-bundle-tag }}

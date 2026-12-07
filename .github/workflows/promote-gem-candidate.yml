@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       release-request:
-        description: "Optional release coordinator correlation ID; does not grant approval."
+        description: "Set only by the release coordinator. A manual dispatch may leave it blank; it grants nothing to a person."
         required: false
         default: ""
       mode:

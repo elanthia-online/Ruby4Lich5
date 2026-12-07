@@ -3,17 +3,101 @@
 // Release jobs only handle bytes. Never execute the downloaded installer or gems.
 const fs = require('node:fs');
 const path = require('node:path');
-const {execFileSync} = require('node:child_process');
-const os = require('node:os');
+const zlib = require('node:zlib');
 
 const FILES = ['installer-provenance.json', 'Ruby4Lich5.exe', 'gem-build-metadata.json', 'resolution-lock.json'];
 const {HEX, SHA, DOCUMENT_LIMIT, BINARY_LIMIT, ARCHIVE_LIMIT, digest, canonical, oneAsset, downloadBytes, boundedBody, withSignal} = require('./release-common.cjs');
 const VERSION = /^\d{3}\.\d{3}\.\d{3}$/;
+const ARTIFACT_DOCUMENT_LIMIT = 10 * 1024 * 1024;
+// A child workflow run started by the coordinator's built-in token. GitHub
+// records both its actor and triggering actor as this bot account.
+const COORDINATOR_BOT = 'github-actions[bot]';
+const COORDINATOR = '.github/workflows/release-installer.yml';
+// InstallerRelease#dispatch names each child run r4l5-release-<run>-<attempt>-<phase>.
+const RELEASE_REQUEST = /^r4l5-release-([1-9][0-9]{0,18})-1-(factory|inspect|promote|installer)$/;
+// The coordinator dispatches each phase to exactly one child workflow.
+const CHILD_PHASES = {
+  '.github/workflows/ruby4-bundled-gems-suite.yml': inputs => 'factory',
+  '.github/workflows/promote-gem-candidate.yml': inputs => inputs.mode,
+  '.github/workflows/build-ruby4lich5-installer.yaml': inputs => 'installer'
+};
+// What the coordinator chose for its factory build, uploaded as the
+// factory-request artifact before the factory is dispatched.
+const FACTORY_REQUEST = 'factory-request.json';
+const CANDIDATE_TAG = /^R4L5-gem-bundle-x64-mingw-ucrt-candidate-[1-9][0-9]*-[1-9][0-9]*$/;
+// Every ruby4-bundled-gems-suite.yml input. The coordinator sends only
+// lich5-commit, publish and accepted-candidate-tag; the rest must be absent
+// or at the value the coordinator's dispatch leaves them. An input not listed
+// here (a new one added to the workflow later) is refused until it is.
+const FACTORY_INPUTS = {
+  'release-request': () => true,
+  'lich5-commit': () => true,
+  'accepted-candidate-tag': () => true,
+  publish: value => value === 'true',
+  'ruby-installer-version': value => value === undefined || value === '',
+  'ruby-gnome-version': value => value === undefined || value === '',
+  'runtime-gems': value => value === undefined || value === '',
+  'version-overrides': value => value === undefined || value === '{}',
+  'diagnostic-mkmf-logs': value => value === undefined || value === 'false',
+  platform: value => value === undefined || value === 'x64-mingw-ucrt',
+  genesis: value => value === undefined || value === 'false'
+};
 function requireValue(condition, message) {
   if (!condition) throw new Error(message);
 }
 function json(bytes) {
   return JSON.parse(Buffer.from(bytes).toString('utf8').replace(/^\uFEFF/, ''));
+}
+
+/**
+ * Read one named document from a small ZIP archive in memory, without an
+ * external unzip (Windows runners have none) and without writing any entry to
+ * disk. Refuses ZIP64, encryption, unknown methods, duplicate names and
+ * anything whose declared and actual sizes disagree.
+ */
+function zipEntry(archive, filename, maxBytes = ARTIFACT_DOCUMENT_LIMIT) {
+  const bytes = Buffer.from(archive);
+  const bounded = (offset, length) => {
+    requireValue(Number.isSafeInteger(offset) && offset >= 0 && offset + length <= bytes.length, 'Invalid ZIP archive structure');
+    return offset;
+  };
+  let end = -1;
+  for (let at = bytes.length - 22; at >= Math.max(0, bytes.length - 22 - 0xffff); at--) {
+    if (bytes.readUInt32LE(at) === 0x06054b50) { end = at; break; }
+  }
+  requireValue(end >= 0, 'Artifact archive has no ZIP directory');
+  const count = bytes.readUInt16LE(end + 10);
+  let at = bytes.readUInt32LE(end + 16);
+  requireValue(count !== 0xffff && at !== 0xffffffff, 'ZIP64 artifact archives are not supported');
+  const matches = [];
+  for (let index = 0; index < count; index++) {
+    bounded(at, 46);
+    requireValue(bytes.readUInt32LE(at) === 0x02014b50, 'Invalid ZIP archive structure');
+    const nameLength = bytes.readUInt16LE(at + 28);
+    const length = 46 + nameLength + bytes.readUInt16LE(at + 30) + bytes.readUInt16LE(at + 32);
+    bounded(at, length);
+    const name = bytes.subarray(at + 46, at + 46 + nameLength).toString('utf8');
+    if (name === filename) {
+      matches.push({flags: bytes.readUInt16LE(at + 8), method: bytes.readUInt16LE(at + 10),
+        compressed: bytes.readUInt32LE(at + 20), size: bytes.readUInt32LE(at + 24), offset: bytes.readUInt32LE(at + 42)});
+    }
+    at += length;
+  }
+  requireValue(matches.length === 1, 'Missing or duplicate artifact document');
+  const entry = matches[0];
+  requireValue((entry.flags & 1) === 0 && [entry.compressed, entry.size, entry.offset].every(value => value !== 0xffffffff),
+    'Encrypted or ZIP64 artifact documents are not supported');
+  requireValue(entry.size <= maxBytes, 'Artifact document exceeds size limit');
+  bounded(entry.offset, 30);
+  requireValue(bytes.readUInt32LE(entry.offset) === 0x04034b50, 'Invalid ZIP archive structure');
+  const start = entry.offset + 30 + bytes.readUInt16LE(entry.offset + 26) + bytes.readUInt16LE(entry.offset + 28);
+  const data = bytes.subarray(bounded(start, entry.compressed), start + entry.compressed);
+  let output;
+  if (entry.method === 0) output = Buffer.from(data);
+  else if (entry.method === 8) output = zlib.inflateRawSync(data, {maxOutputLength: maxBytes});
+  else throw new Error('Unsupported ZIP compression method');
+  requireValue(output.length === entry.size, 'Artifact document size differs from its ZIP directory');
+  return output;
 }
 
 class InstallerRelease {
@@ -49,15 +133,174 @@ class InstallerRelease {
     return data;
   }
 
-  /** Require a recorded approval for this exact environment in the initiating run. */
-  async approval(name) {
-    requireValue(this.context.runAttempt === 1, 'Start a fresh release request instead of rerunning an approval job');
+  /**
+   * Require a recorded approval for this exact environment in the initiating
+   * run, or in the named coordinator run when a child checks its dispatcher.
+   */
+  async approval(name, {runId = this.context.runId, runAttempt = this.context.runAttempt} = {}) {
+    requireValue(runAttempt === 1, 'Start a fresh release request instead of rerunning an approval job');
     const environment = await this.environment(name);
-    const {data} = await this.read(signal => this.github.rest.actions.getReviewsForRun({...this.repo, run_id: this.context.runId, request: {signal}}));
+    const {data} = await this.read(signal => this.github.rest.actions.getReviewsForRun({...this.repo, run_id: runId, request: {signal}}));
     const approvals = data.filter(review => review.state === 'approved' &&
       review.environments?.some(item => item.id === environment.id));
     requireValue(approvals.length > 0, `No explicit approval recorded for ${name}`);
     for (const review of approvals) await this.admin(review.user.login);
+  }
+
+  /**
+   * The check every release workflow job runs first (require-admin-dispatch).
+   *
+   * A manual dispatch is accepted as before: a workflow_dispatch whose actor
+   * and rerun actor are both repository administrators. The release-request
+   * input is then only a label.
+   *
+   * A dispatch by the built-in token's bot is accepted only from the release
+   * coordinator: see coordinatorDispatch. Any mix of bot and person (for
+   * example an administrator re-running a coordinator-started child) is
+   * refused; start a fresh release request instead.
+   */
+  async authorizeDispatch({defaultBranchOnly = false, workflowRef = '', triggeringActor = ''} = {}) {
+    requireValue(this.context.eventName === 'workflow_dispatch', 'Only an administrator manual dispatch is accepted.');
+    const branch = this.context.payload.repository.default_branch;
+    if (defaultBranchOnly) requireValue(branch && this.context.ref === `refs/heads/${branch}`, 'Production operations require the default branch.');
+    const actors = new Set([this.context.actor, triggeringActor || this.context.actor]);
+    if (actors.size === 1 && actors.has(COORDINATOR_BOT)) return this.coordinatorDispatch(workflowRef);
+    requireValue(!actors.has(COORDINATOR_BOT), 'A coordinator-started run cannot be re-run by hand; start a fresh release request.');
+    for (const username of actors) {
+      const {data} = await this.read(signal => this.github.rest.repos.getCollaboratorPermissionLevel({...this.repo, username, request: {signal}}));
+      requireValue(data.permission === 'admin', 'Both dispatch and rerun actors must be repository administrators.');
+    }
+    return {kind: 'manual'};
+  }
+
+  /**
+   * Accept a bot-token dispatch only when its release-request names the
+   * release coordinator run that is dispatching it right now: this
+   * repository's release-installer.yml, dispatched by hand from the default
+   * branch by an administrator, on its first attempt, still in progress, at
+   * this run's exact commit. The request's phase must be the one the
+   * coordinator sends to this workflow.
+   *
+   * Promote and installer phases are also bound to what the coordinator's
+   * administrators approved: promote needs the coordinator run's recorded
+   * r4l5-recovery-promotion approval, and both must carry exactly the
+   * candidate, digests and installer version in the coordinator's own
+   * release-request artifact.
+   *
+   * The factory phase is bound the same way: every input must be the
+   * coordinator's (factoryInputs), with lich5-commit and
+   * accepted-candidate-tag taken from its factory-request artifact.
+   *
+   * Known limit: GitHub does not tell a run which run dispatched it. Any
+   * workflow in this repository whose token has actions: write, on any
+   * branch, could dispatch a child from the default branch naming an
+   * in-flight coordinator run. Everything that child runs is the default
+   * branch's code, with inputs bound as above. What it can reach: an extra
+   * read-only inspection (of a candidate tag it chooses); an extra factory
+   * build, and candidate prerelease, from exactly the lich5-commit and reuse
+   * tag the coordinator's administrator chose; or a replay of the promotion
+   * or installer draft the coordinator's administrators already approved.
+   * A replay that runs first makes the coordinator's own child fail instead:
+   * the bytes are still the approved ones, so it only stops the release.
+   */
+  async coordinatorDispatch(workflowRef) {
+    const inputs = this.context.payload.inputs || {};
+    const request = String(inputs['release-request'] || '');
+    const match = RELEASE_REQUEST.exec(request);
+    requireValue(match, 'A bot dispatch is accepted only with a release coordinator release-request.');
+    const [, id, phase] = match;
+    const runId = Number(id);
+    requireValue(Number.isSafeInteger(runId), 'A bot dispatch is accepted only with a release coordinator release-request.');
+    const prefix = `${this.repo.owner}/${this.repo.repo}/`;
+    const ref = String(workflowRef);
+    const at = ref.lastIndexOf('@');
+    const workflow = ref.startsWith(prefix) && at > prefix.length ? ref.slice(prefix.length, at) : '';
+    const branch = this.context.payload.repository.default_branch;
+    requireValue(CHILD_PHASES[workflow] && CHILD_PHASES[workflow](inputs) === phase,
+      `Release request phase ${phase} is not dispatched to this workflow.`);
+    requireValue(branch && this.context.ref === `refs/heads/${branch}` && ref.slice(at + 1) === this.context.ref,
+      'A coordinator-started run must run the default branch.');
+    requireValue(this.context.runAttempt === 1, 'A coordinator-started run cannot be re-run; start a fresh release request.');
+    const {data: run} = await this.read(signal => this.github.rest.actions.getWorkflowRun({...this.repo, run_id: runId, request: {signal}}));
+    requireValue(run.id === runId && run.repository?.full_name === `${this.repo.owner}/${this.repo.repo}` &&
+      run.head_repository?.full_name === run.repository.full_name && run.path === COORDINATOR &&
+      run.head_branch === branch && run.event === 'workflow_dispatch' && run.run_attempt === 1 &&
+      run.status === 'in_progress' && run.head_sha === this.context.sha,
+    'Release request does not name an in-progress first-attempt coordinator run at this commit.');
+    for (const username of new Set([run.actor?.login, run.triggering_actor?.login || run.actor?.login])) {
+      requireValue(username && username !== COORDINATOR_BOT, 'The release coordinator must be dispatched by an administrator.');
+      await this.admin(username);
+    }
+    if (phase === 'inspect') {
+      requireValue(!inputs.platform || inputs.platform === 'x64-mingw-ucrt', 'The release coordinator releases only x64-mingw-ucrt.');
+      requireValue(String(inputs.genesis ?? 'false') === 'false', 'The release coordinator never runs genesis.');
+      return {kind: 'coordinator', runId, phase};
+    }
+    if (phase === 'factory') {
+      await this.factoryInputs(inputs, run);
+      return {kind: 'coordinator', runId, phase};
+    }
+    if (phase === 'promote') await this.approval('r4l5-recovery-promotion', {runId, runAttempt: run.run_attempt});
+    const approved = json(await this.artifactFile(run, 'release-request', 'release-request.json'));
+    requireValue(approved.schema === 1 && approved.source_sha === this.context.sha, 'Coordinator release request differs from this commit.');
+    const expected = phase === 'promote' ?
+      {mode: 'promote', 'candidate-tag': approved.tag, 'candidate-sha256': approved.plan?.candidate_sha256,
+        'live-sha256': approved.plan?.live_sha256, 'change-sha256': approved.plan?.change_sha256, platform: 'x64-mingw-ucrt', genesis: 'false'} :
+      {'gem-source': 'accepted-candidate', 'gem-candidate-tag': approved.tag, 'installer-version': approved.installer_version, platform: 'x64-mingw-ucrt'};
+    for (const [key, value] of Object.entries(expected)) {
+      const actual = inputs[key] === undefined && ['platform', 'genesis'].includes(key) ? value : String(inputs[key]);
+      requireValue(typeof value === 'string' && actual === value, `Input ${key} differs from the coordinator's approved release request.`);
+    }
+    return {kind: 'coordinator', runId, phase};
+  }
+
+  /**
+   * A factory build publishes a candidate from its inputs, so every input
+   * must be what the coordinator sent: lich5-commit and accepted-candidate-tag
+   * exactly as in the coordinator run's factory-request artifact, publish
+   * true, and every other input absent or at its default.
+   */
+  async factoryInputs(inputs, run) {
+    for (const [key, value] of Object.entries(inputs)) {
+      const allowed = FACTORY_INPUTS[key];
+      const text = value === undefined || value === null ? undefined : String(value);
+      requireValue(allowed && allowed(text), `Input ${key} is not one the release coordinator sends to the factory.`);
+    }
+    requireValue(String(inputs.publish ?? '') === 'true', 'Input publish is not one the release coordinator sends to the factory.');
+    const recorded = json(await this.artifactFile(run, 'factory-request', FACTORY_REQUEST));
+    requireValue(recorded && recorded.schema === 1 && recorded.source_sha === this.context.sha, 'Coordinator factory request differs from this commit.');
+    const request = this.factoryRequestFor(recorded);
+    for (const key of ['lich5-commit', 'accepted-candidate-tag']) {
+      requireValue(String(inputs[key] ?? '') === request[key], `Input ${key} differs from the coordinator's factory request.`);
+    }
+  }
+
+  /**
+   * The factory request for coordinator inputs (or a request read back),
+   * validated: a full Lich SHA and a blank or x64 accepted candidate tag. The
+   * file the coordinator uploads and the dispatch it then sends both come
+   * from this, so they cannot differ.
+   */
+  factoryRequestFor(inputs) {
+    requireValue(inputs && typeof inputs === 'object' && SHA.test(inputs['lich5-commit']), 'Supply a full Lich SHA');
+    const reuse = inputs['accepted-candidate-tag'] ?? '';
+    requireValue(reuse === '' || CANDIDATE_TAG.test(reuse), 'accepted-candidate-tag must be blank or an x64 candidate tag');
+    const sourceSha = inputs.source_sha ?? this.context.sha;
+    requireValue(inputs.schema === undefined || inputs.schema === 1, 'Unsupported factory request schema');
+    return {schema: 1, source_sha: sourceSha, 'lich5-commit': inputs['lich5-commit'], 'accepted-candidate-tag': reuse};
+  }
+
+  /**
+   * Coordinator step before prepare(): record what the factory build will be
+   * dispatched with, so the workflow can upload it as the factory-request
+   * artifact that the factory child checks its inputs against.
+   */
+  writeFactoryRequest(inputs) {
+    requireValue(SHA.test(inputs['lich5-commit']) && VERSION.test(inputs['installer-version']), 'Supply a full Lich SHA and installer version NNN.NNN.NNN');
+    requireValue(Number(this.context.runAttempt) === 1, 'Start a fresh release request instead of rerunning the coordinator');
+    const request = this.factoryRequestFor({'lich5-commit': inputs['lich5-commit'], 'accepted-candidate-tag': inputs['accepted-candidate-tag'] || ''});
+    fs.writeFileSync(FACTORY_REQUEST, JSON.stringify(request, null, 2) + '\n');
+    return request;
   }
 
   /** Check the initiating event/ref; pinned draft and publish jobs tolerate a newer main. */
@@ -113,7 +356,7 @@ class InstallerRelease {
     return branch;
   }
 
-  /** Dispatch once with the pinned API; poll its returned run ID using the admin credential. */
+  /** Dispatch once with the pinned API; poll its returned run ID with this run's token. */
   async dispatch(workflow, inputs, phase) {
     const branch = await this.defaultHead();
     const request = `r4l5-release-${this.context.runId}-${this.context.runAttempt}-${phase}`;
@@ -153,28 +396,31 @@ class InstallerRelease {
     const bytes = await this.apiBytes(this.github.rest.actions.downloadArtifact,
       {artifact_id: artifact.id, archive_format: 'zip'}, ARCHIVE_LIMIT, artifact.size_in_bytes);
     requireValue(`sha256:${digest(bytes)}` === artifact.digest, 'Artifact archive digest mismatch');
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'r4l5-release-'));
-    try {
-      const archive = path.join(directory, 'artifact.zip');
-      fs.writeFileSync(archive, bytes);
-      const entries = execFileSync('unzip', ['-Z1', archive], {encoding: 'utf8', maxBuffer: 1024 * 1024}).trim().split('\n');
-      requireValue(entries.filter(entry => entry === filename).length === 1, 'Missing or duplicate artifact document');
-      return execFileSync('unzip', ['-p', archive, filename], {maxBuffer: 10 * 1024 * 1024});
-    } finally {
-      fs.rmSync(directory, {recursive: true, force: true});
-    }
+    return zipEntry(bytes, filename);
   }
 
-  /** After the draft-visible preflight job, dispatch builds with the administrator credential. */
+  /**
+   * After the draft-visible preflight job, dispatch builds with this run's
+   * own built-in token. Each child accepts that dispatch only through
+   * coordinatorDispatch; the require-admin-dispatch step before this one
+   * already checked that an administrator started this run.
+   */
   async prepare(inputs) {
     requireValue(SHA.test(inputs['lich5-commit']) && VERSION.test(inputs['installer-version']), 'Supply a full Lich SHA and installer version NNN.NNN.NNN');
+    const reuse = inputs['accepted-candidate-tag'] || '';
+    requireValue(reuse === '' || CANDIDATE_TAG.test(reuse), 'accepted-candidate-tag must be blank or an x64 candidate tag');
     requireValue(Number(this.context.runAttempt) === 1, 'Start a fresh release request instead of rerunning the coordinator');
+    // Dispatch exactly what the uploaded factory request says, and only when
+    // it is what these inputs produce.
+    requireValue(fs.existsSync(FACTORY_REQUEST), 'Write and upload the factory request before dispatching the factory');
+    const factoryRequest = this.factoryRequestFor(json(fs.readFileSync(FACTORY_REQUEST)));
+    requireValue(JSON.stringify(factoryRequest) === JSON.stringify(this.factoryRequestFor({'lich5-commit': inputs['lich5-commit'], 'accepted-candidate-tag': reuse})),
+      'The uploaded factory request differs from this run\'s inputs');
     await this.environment('r4l5-recovery-promotion');
     await this.environment('r4l5-installer-latest');
-    const {data: user} = await this.read(signal => this.github.rest.users.getAuthenticated({request: {signal}}));
-    await this.admin(user.login);
     const factory = await this.dispatch('ruby4-bundled-gems-suite.yml', {
-      'lich5-commit': inputs['lich5-commit'], publish: 'true'
+      'lich5-commit': factoryRequest['lich5-commit'], publish: 'true',
+      ...(factoryRequest['accepted-candidate-tag'] ? {'accepted-candidate-tag': factoryRequest['accepted-candidate-tag']} : {})
     }, 'factory');
     const tag = `R4L5-gem-bundle-x64-mingw-ucrt-candidate-${factory.id}-${factory.run_attempt}`;
     const inspection = await this.dispatch('promote-gem-candidate.yml', {mode: 'inspect', 'candidate-tag': tag}, 'inspect');
@@ -431,4 +677,4 @@ class InstallerRelease {
 
 }
 
-module.exports = {InstallerRelease, FILES, digest, canonical};
+module.exports = {InstallerRelease, FILES, digest, canonical, zipEntry};
