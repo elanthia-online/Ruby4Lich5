@@ -280,6 +280,11 @@ detect_platform() {
     if [ "$OS" = "macos" ]; then LICH_DIR="$HOME/Desktop/Lich5"; else LICH_DIR="$HOME/Lich5"; fi
   fi
   case "$LICH_DIR" in /*) ;; *) LICH_DIR="$PWD/$LICH_DIR" ;; esac
+  # Without a trailing /. or / (from --dir . or Lich5/), so the stage goes
+  # beside the folder rather than inside it.
+  while :; do
+    case "$LICH_DIR" in /|//) break ;; */.) LICH_DIR="${LICH_DIR%/.}" ;; */) LICH_DIR="${LICH_DIR%/}" ;; *) break ;; esac
+  done
 
   if [ -f "$LICH_DIR/lich.rbw" ]; then
     EXISTING_LICH=1
@@ -291,6 +296,10 @@ detect_platform() {
     fi
   elif [ -e "$LICH_DIR" ] && [ -n "$(ls -A "$LICH_DIR" 2>/dev/null)" ]; then
     die "$LICH_DIR already exists, isn't empty, and doesn't look like a Lich folder. Choose another place with --dir."
+  elif [ "$LICH_DIR" -ef "$PWD" ]; then
+    # A new Lich folder is renamed into place, which this shell's current
+    # folder can't be.
+    die "For a new install into the folder you're in, run cd .. and then the installer again with --dir $(q "${PWD##*/}")."
   fi
 
   # Checked after the Lich folder's own settings are read: a folder set up
@@ -616,10 +625,22 @@ install_rv() {
 }
 
 # The shell startup file this script edits, or nothing if it can't tell.
+# A macOS bash login reads only the first of .bash_profile, .bash_login and
+# .profile that exists, so the block goes in that one: creating .bash_profile
+# beside an existing .profile would hide it. zsh reads $ZDOTDIR/.zshrc.
 rc_file() {
   case "$(basename "${SHELL:-}")" in
-    zsh)  echo "$HOME/.zshrc" ;;
-    bash) if [ "$OS" = "macos" ]; then echo "$HOME/.bash_profile"; else echo "$HOME/.bashrc"; fi ;;
+    zsh)  echo "${ZDOTDIR:-$HOME}/.zshrc" ;;
+    bash)
+      if [ "$OS" = "macos" ]; then
+        local profile
+        for profile in .bash_profile .bash_login .profile; do
+          if [ -r "$HOME/$profile" ]; then echo "$HOME/$profile"; return 0; fi
+        done
+        echo "$HOME/.bash_profile"
+      else
+        echo "$HOME/.bashrc"
+      fi ;;
     *)    return 1 ;;
   esac
 }

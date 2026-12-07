@@ -4,9 +4,11 @@ The installer for [Lich5](https://github.com/elanthia-online/lich-5), the script
 DragonRealms and GemStone IV.
 
 Ruby4Lich5 sets up everything Lich needs in one step: Ruby 4, GTK3, the native gems Lich uses,
-and the latest Lich5. The gems come prebuilt, so you don't need Ruby already installed or
-a compiler. An optional development toolchain (MSYS2/RIDK on Windows) is only needed if you
-build or modify gems yourself.
+and the latest Lich5. You don't need Ruby already installed. On Windows the gems come prebuilt,
+so you don't need a compiler either; an optional development toolchain (MSYS2/RIDK) is only
+needed if you build or modify gems yourself. The macOS and Linux install script builds the
+native gems with your system's compiler, and sets that up (on macOS, Apple's Command Line
+Tools) if it's missing.
 
 ## Download
 
