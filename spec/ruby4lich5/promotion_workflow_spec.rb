@@ -12,10 +12,21 @@ RSpec.describe 'Promotion workflow enforcement' do
   let(:root) { File.expand_path('../..', __dir__) }
   let(:workflow) { YAML.load_file(File.join(root, '.github/workflows/promote-gem-candidate.yml')) }
 
+  # The receipt check requires one receipt per startup set the reviewed
+  # gemcheck.rb derives, so a set the matrix lacks would only fail at promote.
+  it 'runs every derived ranged startup set as its own clean recover job' do
+    require 'ruby4lich5/recovery_consumers'
+    matrix = workflow.fetch('jobs').fetch('recover').dig('strategy', 'matrix', 'consumer')
+    expect(matrix).to include(*Ruby4Lich5::RecoveryConsumers.startup_sets.map { |set| set.fetch('id') })
+    ranged_steps = workflow.fetch('jobs').fetch('recover').fetch('steps').select { |step| step['if'].to_s.include?('matrix.consumer') }
+    expect(ranged_steps).not_to be_empty
+    expect(ranged_steps.map { |step| step['if'] }.uniq).to eq(["${{ startsWith(matrix.consumer, 'ranged') }}"])
+  end
+
   it 'permits only manual dispatch and requires both clean consumer jobs before its write job' do
     expect(workflow.fetch(true).keys).to eq(['workflow_dispatch'])
     jobs = workflow.fetch('jobs')
-    expect(jobs.fetch('recover').dig('strategy', 'matrix', 'consumer')).to eq(%w[current oldest ranged])
+    expect(jobs.fetch('recover').dig('strategy', 'matrix', 'consumer')).to eq(%w[current oldest ranged ranged-default ranged-default-gtk])
     expect(jobs.fetch('promote').fetch('needs')).to contain_exactly('inspect', 'recover')
     expect(jobs.fetch('promote').fetch('if')).to include("inputs.mode == 'promote'")
     expect(workflow.fetch('concurrency').fetch('cancel-in-progress')).to be(false)
@@ -148,7 +159,8 @@ RSpec.describe 'Promotion workflow enforcement' do
     it 'writes a genesis plan and gate context with live_sha256 absent and no rollback' do
       cli = File.join(root, 'bin/prepare_promotion.rb')
       tag = 'R4L5-gem-bundle-x64-mingw-ucrt-candidate-123-1'
-      contract = { 'promotable' => true, 'overrides' => {}, 'lich_version' => '5.25.0', 'recovery_consumer' => { 'commit' => 'f' * 40 } }
+      contract = { 'promotable' => true, 'overrides' => {}, 'lich_version' => '5.25.0', 'recovery_consumer' => { 'commit' => 'f' * 40 },
+                   'ruby_inventory' => { 'gems' => { 'openssl' => { 'version' => '4.0.0' }, 'json' => { 'version' => '2.18.0' } } } }
       Dir.mktmpdir do |directory|
         manifest = JSON.parse(File.read(File.join(root, 'spec/fixtures/promotion/live-manifest.json')))
         manifest.fetch('targets').first['contract'] = contract
@@ -187,7 +199,8 @@ RSpec.describe 'Promotion workflow enforcement' do
         expect(plan).not_to have_key('rollback_sha256')
         context = JSON.parse(File.read(File.join(directory, 'gate-context.json')))
         expect(context).to include('genesis' => true, 'live_sha256' => 'absent', 'change_sha256' => plan.fetch('change_sha256'),
-                                   'supported_startup_policy' => { 'clients' => ['ranged-core'], 'published_releases' => { 'captured' => true } })
+                                   'supported_startup_policy' => { 'clients' => ['ranged-core'], 'published_releases' => { 'captured' => true } },
+                                   'ranged_startup_sets' => Ruby4Lich5::RecoveryConsumers.startup_sets, 'ruby_inventory_gems' => %w[json openssl])
         expect(Dir.exist?(File.join(directory, 'rollback'))).to be(false)
         expect(Dir.exist?(File.join(directory, 'live'))).to be(false)
       end

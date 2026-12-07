@@ -38,6 +38,12 @@ module Ruby4Lich5
       recovery_digest = Digest::SHA256.file(File.join(source_directory, 'lib/dependency_recovery.rb')).hexdigest
       reviewed_recovery = File.expand_path('../../vendor/lich5/dependency_recovery-ranged.rb', __dir__)
       raise Error, 'selected lich-5 recovery differs from reviewed range consumer' unless recovery_digest == Digest::SHA256.file(reviewed_recovery).hexdigest
+      # The startup checker decides which roots each startup recovers, and the
+      # ranged recovery gate derives its startup sets from the reviewed copy.
+      gemcheck = File.join(source_directory, 'lib/gemcheck.rb')
+      unless File.file?(gemcheck) && Digest::SHA256.file(gemcheck).hexdigest == Digest::SHA256.file(File.expand_path('../../vendor/lich5/gemcheck-ranged.rb', __dir__)).hexdigest
+        raise Error, 'selected lich-5 startup checker differs from reviewed gemcheck'
+      end
       raise Error, 'selected lich-5 archive reader differs from reviewed source' unless ReviewedArchiveReader.matches?(source_directory)
       # +inventory+ is the build installer's exact capture. The contract
       # publishes the reviewed baseline's gems as the RubyInstaller floors

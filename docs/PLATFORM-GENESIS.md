@@ -71,7 +71,8 @@ validates the whole file, and the spec suite runs it on the committed files in C
 
 In the recovery job, a consumer outside the approved scope (on aarch64: `current` and
 `oldest`) loads no consumer code and writes a skip marker so the job completes. A name that
-is neither configured in `config/recovery-consumers.json` nor `ranged` is refused before
+is neither configured in `config/recovery-consumers.json` nor `ranged` or one of its startup sets
+(`ranged-default`, `ranged-default-gtk`) is refused before
 that decision, so it never leaves a marker. A skip marker is never a receipt: the required receipt set comes from the approved scope, which the
 ranged receipt binds by digest.
 
@@ -140,7 +141,7 @@ gate below holds:
 | Plan is a genesis plan: `genesis: true`, `live_sha256: "absent"`, no rollback, bound into `change_sha256` | `bin/prepare_promotion.rb ... genesis` (`PromotionPlan.build_genesis`) |
 | Every `self_build_equivalent: true` is eligible today, since nothing carries over from a predecessor | `PromotionPlan.build_genesis`: `PackagePolicy.require_eligible_flags!(candidate, previous: nil)` |
 | Exact `candidate-sha256` and `change-sha256`, and `live-sha256` set to the literal `absent` | `PromotionPlan.approve!` in the promote dispatch's inspect job checks all three inputs against the plan. In promote, `bin/check_recovery_receipts.rb` requires every receipt to carry that inspected plan's `change_sha256`, and `Invoke-GemManifestGenesis`, which receives no change digest, rechecks that the local candidate bytes match the inspected `candidate_sha256`, that the inspected live digest is the literal `absent`, and that the production release is still absent |
-| Recovery receipts from this run (on aarch64 only `ranged` runs; `current`/`oldest` leave skip markers) | promote: `bin/check_recovery_receipts.rb` |
+| Recovery receipts from this run (on aarch64 only `ranged`, `ranged-default` and `ranged-default-gtk` run; `current`/`oldest` leave skip markers) | promote: `bin/check_recovery_receipts.rb` |
 | A recorded administrator approval for `r4l5-recovery-promotion` in this run, first attempt only | promote: `Verify recorded genesis approval` (`InstallerRelease#approval`), the step before the write; the promote job also binds the environment |
 | `genesis-confirm` equals the production tag exactly (case-sensitive) | `Invoke-GemManifestGenesis` |
 
@@ -171,8 +172,8 @@ Steps:
    (`R4L5-gem-bundle-aarch64-mingw-ucrt-candidate-<run>-<attempt>`).
 2. **Inspect.** Dispatch `promote-gem-candidate.yml` with `mode=inspect`,
    `platform=aarch64-mingw-ucrt`, `genesis=true` and that `candidate-tag`. The run inspects,
-   then runs `recover`: only `ranged` recovers on `windows-11-arm`; `current` and `oldest`
-   leave skip markers. Read `promotion-plan.json` in the step summary and record
+   then runs `recover`: only `ranged` and its two startup sets recover on `windows-11-arm`;
+   `current` and `oldest` leave skip markers. Read `promotion-plan.json` in the step summary and record
    `candidate_sha256` and `change_sha256`; `live_sha256` must be `absent`. Before step 3,
    also record the x64 production manifest's digest for step 5:
    `gh release view R4L5-gem-bundle-x64-mingw-ucrt --repo elanthia-online/Ruby4Lich5 --json assets --jq '.assets[] | select(.name == "R4L5-gem-manifest.json") | .digest'`

@@ -37,7 +37,8 @@
         "lib/dependency_recovery.rb": "8bbf9bc48a071158db85fb6d035e9f93f6008c946827229f9ca943eb497007fd",
         "lib/recovery_unit_policy.rb": "63f31c3ec8da899ed07c55499cc6a4db756321572c66209e235d14a740919ec4",
         "lib/accepted_gem_policy.rb": "1256e3b697ad9ffb985ba2f1e8688d95c1064abe8db7d372fa8f58ffc3c837c8",
-        "lib/startup_policy_compatibility.rb": "d7deac7f96bb6d2b1902ea79af8a535a6fc059f3cba7dd1df130d0c0ad30e07e"
+        "lib/startup_policy_compatibility.rb": "d7deac7f96bb6d2b1902ea79af8a535a6fc059f3cba7dd1df130d0c0ad30e07e",
+        "lib/gemcheck.rb": "46a2e4e5adbe3ed1530580d3994172623ce007cce3be9d6542bf70a5d8e28346"
       }
     },
     "v5_24_1": {
@@ -51,7 +52,8 @@
         "lib/dependency_recovery.rb": "54227b321cf5319b6886c6120dd7d02da6fc110011ef1c2d13174ce32b0ccad9",
         "lib/recovery_unit_policy.rb": "63f31c3ec8da899ed07c55499cc6a4db756321572c66209e235d14a740919ec4",
         "lib/accepted_gem_policy.rb": "1256e3b697ad9ffb985ba2f1e8688d95c1064abe8db7d372fa8f58ffc3c837c8",
-        "lib/startup_policy_compatibility.rb": "d7deac7f96bb6d2b1902ea79af8a535a6fc059f3cba7dd1df130d0c0ad30e07e"
+        "lib/startup_policy_compatibility.rb": "d7deac7f96bb6d2b1902ea79af8a535a6fc059f3cba7dd1df130d0c0ad30e07e",
+        "lib/gemcheck.rb": "a2fd0697f7cb4a996b2ba76142462356e5e9065c9ad19a2be603adecd1c020d0"
       }
     },
     "v5_24_2": {
@@ -65,7 +67,8 @@
         "lib/dependency_recovery.rb": "76c54a1989e70d17cf973eb28a0751b44ebc470d0637d2a47d331e47799650e3",
         "lib/recovery_unit_policy.rb": "63f31c3ec8da899ed07c55499cc6a4db756321572c66209e235d14a740919ec4",
         "lib/accepted_gem_policy.rb": "f6e7ca0c94ff3fd63df9971b505c664f491d840a88bc20bfef8d90af25cb00c8",
-        "lib/startup_policy_compatibility.rb": "d7deac7f96bb6d2b1902ea79af8a535a6fc059f3cba7dd1df130d0c0ad30e07e"
+        "lib/startup_policy_compatibility.rb": "d7deac7f96bb6d2b1902ea79af8a535a6fc059f3cba7dd1df130d0c0ad30e07e",
+        "lib/gemcheck.rb": "d5c92e6b7c86668ce9af0eee293915ecae63025c838b99189874b41a718a5e47"
       }
     },
     "v5_25_0": {
@@ -79,7 +82,8 @@
         "lib/dependency_recovery.rb": "08c9c011350f818ab8fc1d3a6e4ad636ce57d5536a48e3478a693310e6ec77d1",
         "lib/recovery_unit_policy.rb": "82f699a7e5f875ce5975c5de50e0d762cb9c578cd7a25ee23ef5477b23381b27",
         "lib/accepted_gem_policy.rb": "7a690d45b56f93c41268d18c2c4b50df36a7297b01821af749c5759b355ae0c1",
-        "lib/startup_policy_compatibility.rb": "eb1bfc44446b291d79aa3de6b963036a7f8b717c646297cc4f77d3f85dae8177"
+        "lib/startup_policy_compatibility.rb": "eb1bfc44446b291d79aa3de6b963036a7f8b717c646297cc4f77d3f85dae8177",
+        "lib/gemcheck.rb": "fae2b40978917707e8e661b9293c1fb2f8f2bc10b84f2ca4a4475f4fb3431d3a"
       }
     },
     "v5_25_1": {
@@ -93,7 +97,8 @@
         "lib/dependency_recovery.rb": "53cbaa7bebe3e2bdf134e1a5f707a139c6c16b428337f8593f07ed01575e8ca9",
         "lib/recovery_unit_policy.rb": "82f699a7e5f875ce5975c5de50e0d762cb9c578cd7a25ee23ef5477b23381b27",
         "lib/accepted_gem_policy.rb": "c2f97b8673b6ad5991ce202603bb2813d418394cdcc59ea808ae416f789b62e4",
-        "lib/startup_policy_compatibility.rb": "eb1bfc44446b291d79aa3de6b963036a7f8b717c646297cc4f77d3f85dae8177"
+        "lib/startup_policy_compatibility.rb": "eb1bfc44446b291d79aa3de6b963036a7f8b717c646297cc4f77d3f85dae8177",
+        "lib/gemcheck.rb": "08f26d967bc83feaccceff104e5095eb8ecc69512408ca67c468a9867bcc21a5"
       }
     }
   },

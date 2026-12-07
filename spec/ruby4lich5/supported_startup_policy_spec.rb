@@ -244,7 +244,8 @@ RSpec.describe Ruby4Lich5::SupportedStartupPolicy do
         earlier = JSON.parse(File.read(@config_path)).fetch('startup').fetch('earlier')
         { 'schema' => 1, 'repository' => 'elanthia-online/lich-5', 'complete' => true, 'release_ids' => [1],
           'clients' => [{ 'release_id' => 1, 'tag' => 'v5.23.0', 'prerelease' => false, 'commit' => earlier.fetch('commit'),
-                         'lich_version' => version, 'files' => earlier.fetch('files').merge('Gemfile' => earlier.fetch('gemfile_sha256'), 'lib/version.rb' => 'a' * 64) }] }
+                         'lich_version' => version, 'files' => earlier.fetch('files').merge('Gemfile' => earlier.fetch('gemfile_sha256'), 'lib/version.rb' => 'a' * 64)
+                                                                      .slice(*Ruby4Lich5::PublishedStartupReleases::FILES, 'lib/version.rb') }] }
       end
 
       it 'requires the published X in the matrix when inspecting Y, and still executes X itself' do

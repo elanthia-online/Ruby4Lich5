@@ -59,6 +59,12 @@ begin
     'manifest_url' => "https://github.com/#{repository}/releases/download/#{release.fetch('tagName')}/R4L5-gem-manifest.json",
     'ruby_installer_version' => lock.ruby_installer_version,
     'native_restart_required' => units.any? { |unit| unit.fetch('members').include?('gtk3') },
+    # GemCheck's startup group sets, each recovered on its own clean runtime
+    # as the ranged-<groups> consumer (bin/recovery_smoke.rb).
+    'ranged_startup_sets' => Ruby4Lich5::RecoveryConsumers.startup_sets,
+    # A startup set's roots RubyInstaller supplies are never recovered members;
+    # check_recovery_receipts.rb checks them against this inventory.
+    'ruby_inventory_gems' => targets.first.fetch('contract').fetch('ruby_inventory').fetch('gems').keys.sort,
     'ranged_members' => Lich::RecoveryUnitPolicy.select(targets.first, lock.contract.fetch('lich_version')).flat_map { |unit| unit.fetch('members') }.uniq.sort,
     'expected_members' => units.reject { |unit| unit.key?('lich_versions') }.flat_map { |unit| unit.fetch('members') }.uniq.sort,
     'ruby_archive_digest' => JSON.parse(File.read(File.join(directory, 'bundle/gem-build-metadata.json'), encoding: 'bom|utf-8')).fetch('ruby_archive_digest')

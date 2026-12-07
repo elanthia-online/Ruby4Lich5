@@ -24,7 +24,7 @@ RSpec.describe 'Pinned candidate source acquisition' do
     allow(Open3).to receive(:capture3).with('git', '-C', 'candidate-checkout', 'rev-parse', 'HEAD').and_return(["#{commit}\n", '', status])
     stub_extractor_listing([])
     %w[Gemfile Gemfile.lock lib/runtime_gem_contract.rb lib/dependency_recovery.rb lib/recovery_unit_policy.rb lib/version.rb
-       lib/accepted_gem_policy.rb lib/startup_policy_compatibility.rb].each do |path|
+       lib/accepted_gem_policy.rb lib/startup_policy_compatibility.rb lib/gemcheck.rb].each do |path|
       allow(Open3).to receive(:capture3).with('git', '-C', 'candidate-checkout', 'show', "#{commit}:#{path}").and_return(["#{path}\ncanonical LF bytes\n", '', status])
     end
     load cli
@@ -37,7 +37,7 @@ RSpec.describe 'Pinned candidate source acquisition' do
     reader = %w[lib/archive.rb lib/archive/tar_gz.rb lib/archive/zip.rb]
     stub_extractor_listing(reader)
     (%w[Gemfile Gemfile.lock lib/runtime_gem_contract.rb lib/dependency_recovery.rb lib/recovery_unit_policy.rb lib/version.rb
-        lib/accepted_gem_policy.rb lib/startup_policy_compatibility.rb] + reader).each do |path|
+        lib/accepted_gem_policy.rb lib/startup_policy_compatibility.rb lib/gemcheck.rb] + reader).each do |path|
       allow(Open3).to receive(:capture3).with('git', '-C', 'candidate-checkout', 'show', "#{commit}:#{path}").and_return(["#{path}\n", '', status])
     end
     load cli

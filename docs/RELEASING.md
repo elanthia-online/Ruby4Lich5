@@ -63,8 +63,16 @@ its number is the run id. If it does not, find the id with
 ### Before you start
 
 - **lich-5 commit.** The factory accepts only a lich-5 commit whose contract files equal the
-  copies reviewed under `vendor/lich5/`: the reader, recovery, range policy and archive reader
-  (`Ruby4Lich5::RuntimeContract`). Use the vendored pin:
+  copies reviewed under `vendor/lich5/`: the reader, recovery, range policy, archive reader
+  and startup checker `lib/gemcheck.rb` (`Ruby4Lich5::RuntimeContract`). `gemcheck.rb` is
+  pinned whole, so any lich-5 change to it, wording included, needs a re-pin before the
+  factory builds against that commit. Copy the upstream file to
+  `vendor/lich5/gemcheck-ranged.rb`, update its digest and `source_commit` in
+  `ranged-source.json`, advance `contract-source.json` to the same commit, and refresh the
+  matching bytes and identities in `spec/fixtures/lich5-contract/current/` (as `7ea77ba` did).
+  When `startup_groups` or `required_dependencies`
+  changed, check the derived sets too (`Ruby4Lich5::StartupGroups.sets_for`) and add any new
+  `ranged-<groups>` name to the `recover` matrix in `promote-gem-candidate.yml`. Use the vendored pin:
   `git show origin/main:vendor/lich5/contract-source.json | jq -r .commit`. Record it as
   `LICH5`.
   - **A lich-5 lockfile change that alters the accepted x64 Windows contract** ships by
@@ -210,9 +218,17 @@ gh workflow run promote-gem-candidate.yml --repo $R --ref main \
     (($b - $a)[] | "removed \(.)"), (($a - $b)[] | "added \(.)")' inspect-$INSPECT_RUN/promotion-plan.json
   ```
 
-- **Pass:** `inspect` and all three `recover` legs succeed: `current`, `oldest` and
-  `ranged`. `live_sha256` equals the live manifest's current digest. The changes are the ones
-  you meant to ship.
+- **Pass:** `inspect` and all five `recover` legs succeed: `current`, `oldest`, `ranged`,
+  `ranged-default` and `ranged-default-gtk`. `live_sha256` equals the live manifest's current
+  digest. The changes are the ones you meant to ship.
+  - `ranged` recovers the candidate Lich's whole range-selected closure in one startup
+    transaction. It is stricter than any real startup.
+  - `ranged-default` and `ranged-default-gtk` each recover one set that Lich's Windows startup
+    actually requests, as `GemCheck.verify_windows!` does: the plain start (`default` and
+    `gtk`) and a `--no-gtk`/`--no-gui` start (`default` only). Each runs on its own clean
+    RubyInstaller, restarts once, and must then start with nothing left to repair. The sets
+    are derived from the reviewed `gemcheck.rb`'s `startup_groups`
+    (`Ruby4Lich5::StartupGroups`), and each receipt records its groups and roots.
 - **On failure:** inspect mode has no write job, so nothing changed. Fix the cause, then
   inspect again. If the candidate itself must change, start again at step 1. A refusal such
   as "Range consumer must already have a published release" names the missing
@@ -275,7 +291,7 @@ gh workflow run promote-gem-candidate.yml --repo $R --ref main \
   -f candidate-sha256=<candidate_sha256> -f live-sha256=<live_sha256> -f change-sha256=<change_sha256>
 ```
 
-The run repeats `inspect` and all three `recover` legs. The `promote` job then checks the
+The run repeats `inspect` and every `recover` leg from step 2. The `promote` job then checks the
 recovery receipts, rechecks the published lich-5 clients and the candidate release, and
 uploads the candidate manifest over the live one. It reads the result back through the
 consumer URL, and restores the approved rollback if the readback fails. An ordinary promote
