@@ -627,7 +627,9 @@ install_rv() {
 # The shell startup file this script edits, or nothing if it can't tell.
 # A macOS bash login reads only the first of .bash_profile, .bash_login and
 # .profile that exists, so the block goes in that one: creating .bash_profile
-# beside an existing .profile would hide it. zsh reads $ZDOTDIR/.zshrc.
+# beside an existing .profile would hide it. One that exists but can't be read
+# still stops bash ("Permission denied"), so it's chosen too, and the write
+# fails with the usual warning. zsh reads $ZDOTDIR/.zshrc.
 rc_file() {
   case "$(basename "${SHELL:-}")" in
     zsh)  echo "${ZDOTDIR:-$HOME}/.zshrc" ;;
@@ -635,7 +637,7 @@ rc_file() {
       if [ "$OS" = "macos" ]; then
         local profile
         for profile in .bash_profile .bash_login .profile; do
-          if [ -r "$HOME/$profile" ]; then echo "$HOME/$profile"; return 0; fi
+          if [ -e "$HOME/$profile" ]; then echo "$HOME/$profile"; return 0; fi
         done
         echo "$HOME/.bash_profile"
       else
