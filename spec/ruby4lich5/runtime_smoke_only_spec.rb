@@ -33,6 +33,19 @@ RSpec.describe Ruby4Lich5::RuntimeSmoke do
     expect(described_class).not_to have_received(:require).with('curses')
   end
 
+  # With gtk3-runtime obsolete (the GTK freeze) the lock has no gtk3 root,
+  # but a GTK startup set still requests the retained unit, so its graphics
+  # checks must still run.
+  it 'still runs the GTK checks for a requested gtk3 the build lock omits' do
+    contract['roots'].reject! { |entry| entry.fetch('name') == 'gtk3' }
+    contract['gtk'] = false
+    stub_const('Gtk', Module.new { def self.init = nil })
+    allow(Gem::Specification).to receive(:find_by_name).with('gobject-introspection').and_raise('reached the GTK checks')
+    expect { described_class.run!(:lock, versions: { 'gtk3' => '4.4.0' }, only: %w[sqlite3 gtk3]) }.to raise_error('reached the GTK checks')
+    expect(activated).to include(['gtk3', '= 4.4.0'])
+    expect(described_class).to have_received(:require).with('gtk3')
+  end
+
   it 'refuses a selection that names no application root' do
     expect { described_class.run!(:lock, only: %w[json]) }.to raise_error(/names no application root/)
   end

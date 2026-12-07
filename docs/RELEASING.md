@@ -56,9 +56,12 @@ its number is the run id. If it does not, find the id with
 - **lich-5 commit.** The factory accepts only a lich-5 commit whose contract files equal the
   copies reviewed under `vendor/lich5/`: the reader, recovery, range policy, archive reader
   and startup checker `lib/gemcheck.rb` (`Ruby4Lich5::RuntimeContract`). `gemcheck.rb` is
-  pinned whole, so any lich-5 change to it, wording included, needs a re-pin
-  (`vendor/lich5/gemcheck-ranged.rb` plus its sha256 in `ranged-source.json`) before the
-  factory builds against that commit. When `startup_groups` or `required_dependencies`
+  pinned whole, so any lich-5 change to it, wording included, needs a re-pin before the
+  factory builds against that commit. Copy the upstream file to
+  `vendor/lich5/gemcheck-ranged.rb`, update its digest and `source_commit` in
+  `ranged-source.json`, advance `contract-source.json` to the same commit, and refresh the
+  matching bytes and identities in `spec/fixtures/lich5-contract/current/` (as `7ea77ba` did).
+  When `startup_groups` or `required_dependencies`
   changed, check the derived sets too (`Ruby4Lich5::StartupGroups.sets_for`) and add any new
   `ranged-<groups>` name to the `recover` matrix in `promote-gem-candidate.yml`. Use the vendored pin:
   `git show origin/main:vendor/lich5/contract-source.json | jq -r .commit`. Record it as
@@ -279,7 +282,7 @@ gh workflow run promote-gem-candidate.yml --repo $R --ref main \
   -f candidate-sha256=<candidate_sha256> -f live-sha256=<live_sha256> -f change-sha256=<change_sha256>
 ```
 
-The run repeats `inspect` and all three `recover` legs. The `promote` job then checks the
+The run repeats `inspect` and every `recover` leg from step 2. The `promote` job then checks the
 recovery receipts, rechecks the published lich-5 clients and the candidate release, and
 uploads the candidate manifest over the live one. It reads the result back through the
 consumer URL, and restores the approved rollback if the readback fails. An ordinary promote
