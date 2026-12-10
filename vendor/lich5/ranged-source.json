@@ -1,13 +1,13 @@
 {
-  "source_commit": "837ff41254e590c6b77fce05b83f62b19a5df9f9",
+  "source_commit": "0c375d662f394e229ded063328fe63c786850271",
   "source_repository": "elanthia-online/lich-5",
   "files": {
     "lib/runtime_gem_contract.rb": "4155918d99119bd8f674f8f9917629e863775403cdf6ddd644e2608019e16843",
-    "lib/dependency_recovery.rb": "13828c58c0912d8c1ad7b305c9bce75b2687a967a99a8d54a45f8383f1fb6c1b",
+    "lib/dependency_recovery.rb": "557d4b3b3e81fd6d0ac1344844cb5104051b6dbaa0f9a7f4170fbd0d33872035",
     "lib/recovery_unit_policy.rb": "82f699a7e5f875ce5975c5de50e0d762cb9c578cd7a25ee23ef5477b23381b27",
     "lib/accepted_gem_policy.rb": "c2f97b8673b6ad5991ce202603bb2813d418394cdcc59ea808ae416f789b62e4",
     "lib/startup_policy_compatibility.rb": "eb1bfc44446b291d79aa3de6b963036a7f8b717c646297cc4f77d3f85dae8177",
-    "lib/gemcheck.rb": "3dead4a587a7eb055fac01af793b7b163ca9f9679ac76d18eef040224e8f7244"
+    "lib/gemcheck.rb": "4ded9c8e0e51c5035f7cf14b8d42184d7c0ae438e155326fa57f470c192829e9"
   },
   "reader_files": {
     "lib/archive.rb": "ab3d689cef1afce97315761b32f864c7e04c9920b5ef6eaa595a8602511fe19c",
