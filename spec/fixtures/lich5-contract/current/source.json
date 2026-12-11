@@ -1,11 +1,11 @@
 {
   "repository": "elanthia-online/lich-5",
-  "commit": "837ff41254e590c6b77fce05b83f62b19a5df9f9",
+  "commit": "0c375d662f394e229ded063328fe63c786850271",
   "files": {
     "Gemfile": "c3049a289cc98d5a29d9765eb1773fa4379e09519822c8486523650792e430bd",
     "Gemfile.lock": "011407170f381fac3eb798f203cfff2970691448575f0826dc75f46de9b764b2",
     "lib/runtime_gem_contract.rb": "4155918d99119bd8f674f8f9917629e863775403cdf6ddd644e2608019e16843",
-    "lib/dependency_recovery.rb": "13828c58c0912d8c1ad7b305c9bce75b2687a967a99a8d54a45f8383f1fb6c1b",
+    "lib/dependency_recovery.rb": "557d4b3b3e81fd6d0ac1344844cb5104051b6dbaa0f9a7f4170fbd0d33872035",
     "lib/recovery_unit_policy.rb": "82f699a7e5f875ce5975c5de50e0d762cb9c578cd7a25ee23ef5477b23381b27",
     "lib/r4l5_contract_check.rb": "01c283596f335294d698f5bd64a56a48f9ec9cc625de0a45b62f7ddaa9edbe1b",
     "lib/accepted_gem_policy.rb": "c2f97b8673b6ad5991ce202603bb2813d418394cdcc59ea808ae416f789b62e4",
@@ -14,13 +14,13 @@
     "lib/archive.rb": "ab3d689cef1afce97315761b32f864c7e04c9920b5ef6eaa595a8602511fe19c",
     "lib/archive/tar_gz.rb": "08bf31bbd0a9128a9554976804274525e43b1d24a07f0c6e2e9773958e60f2f8",
     "lib/archive/zip.rb": "61830e13741a0681b0477ba50baefa245cd7d9a965f14fa55ccce35385d48423",
-    "lib/gemcheck.rb": "3dead4a587a7eb055fac01af793b7b163ca9f9679ac76d18eef040224e8f7244"
+    "lib/gemcheck.rb": "4ded9c8e0e51c5035f7cf14b8d42184d7c0ae438e155326fa57f470c192829e9"
   },
   "blobs": {
     "Gemfile": "265497aa010c5f5cd04c6993496d6f8a917b18a2",
     "Gemfile.lock": "dd46502c51e086ebf7f02ae7172ab861471370e8",
     "lib/runtime_gem_contract.rb": "1a6fa10526da18e5cd0539bbb76115a6c17d9ed5",
-    "lib/dependency_recovery.rb": "f5f326f0e15bb7e98bc25980a8a2e99fac020f0f",
+    "lib/dependency_recovery.rb": "c260febd493c5867bfac15be40e8d48de9b09def",
     "lib/recovery_unit_policy.rb": "b4d434f992200281c1faf8314954cf8f97ca5f95",
     "lib/r4l5_contract_check.rb": "462ade15d6ca52477db999bebc0d83bae1f01518",
     "lib/accepted_gem_policy.rb": "e2100ca87854830d104d0504d972750647087d69",
@@ -29,6 +29,6 @@
     "lib/archive.rb": "a1423e8e26b1e113f9b5272e93a25a8a4dc90b79",
     "lib/archive/tar_gz.rb": "bc4680f36efef866c66139766da2ecda66f6890a",
     "lib/archive/zip.rb": "06e0740621a04aab4d7be7b7bad8f0ba6407f8c4",
-    "lib/gemcheck.rb": "37a15f7b046e2d47f272b213ad10113a5138b396"
+    "lib/gemcheck.rb": "b73b8348c768bda2f51d4fa6deddbb9788f47abb"
   }
 }
